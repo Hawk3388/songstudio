@@ -195,7 +195,7 @@ class Dropdown(tk.Menu):
 
 
 class Compare(tk.Frame):
-    """Audition control independent of the saved track and export settings."""
+    """Blend between the original and the processed mix, for playback and for the export."""
     def __init__(self, parent, transport):
         super().__init__(parent, bg=BG)
         self.transport = transport
@@ -363,18 +363,31 @@ def label(parent,text,size=10,color=INK,bold=False,bg=None):
                     font=("Segoe UI",size,"bold" if bold else "normal"),bd=0,padx=0,pady=0)
 
 
+TILE_W, TILE_H, TILE_EDGE = 480, 64, 7
+
+
 def rounded_tile(root,fill,surround):
-    """Small antialiased nine-slice surface; text and icons stay native at any width."""
-    image=tk.PhotoImage(master=root,width=18,height=18)
+    """Antialiased nine-slice surface; text and icons stay native at any width.
+
+    ttk repeats the middle of the image to fill a button. A large middle needs one
+    copy instead of hundreds, which keeps panels with many buttons fast to draw.
+    """
+    w,h,edge=TILE_W,TILE_H,TILE_EDGE
+    image=tk.PhotoImage(master=root,width=w,height=h)
+    image.put(fill,to=(0,0,w,h))
     colors=[[int(c[i:i+2],16) for i in (1,3,5)] for c in (fill,surround)]
-    for y in range(18):
-        row=[]
-        for x in range(18):
-            distance=math.hypot(max(0,5.5-x,x-11.5),max(0,5.5-y,y-11.5))
-            coverage=min(1.,max(0.,6.-distance))
-            rgb=tuple(round(a*coverage+b*(1-coverage)) for a,b in zip(*colors))
-            row.append("#%02x%02x%02x"%rgb)
-        image.put("{"+" ".join(row)+"}",to=(0,y))
+    def shade(x,y):
+        distance=math.hypot(max(0,5.5-x,x-(w-6.5)),max(0,5.5-y,y-(h-6.5)))
+        coverage=min(1.,max(0.,6.-distance))
+        return "#%02x%02x%02x"%tuple(round(a*coverage+b*(1-coverage)) for a,b in zip(*colors))
+    sides=list(range(edge))+list(range(w-edge,w))
+    caps=list(range(edge))+list(range(h-edge,h))
+    for x in sides:
+        image.put(shade(x,h//2),to=(x,edge,x+1,h-edge))
+    for y in caps:
+        image.put(shade(w//2,y),to=(edge,y,w-edge,y+1))
+        for x in sides:
+            image.put(shade(x,y),to=(x,y))
     return image
 
 
@@ -389,7 +402,7 @@ def button(parent,text,action,bg=FIELD,fg=INK,icon=None):
         hover="#87efd4" if bg==ACCENT else "#384660"
         tiles=[rounded_tile(root,tint,surround) for tint in (bg,hover,"#40c8ac" if bg==ACCENT else "#45536a")]
         theme.element_create(name,"image",tiles[0],("pressed",tiles[2]),("active",tiles[1]),
-                             ("focus",tiles[1]),border=7,padding=2,sticky="nsew")
+                             ("focus",tiles[1]),border=TILE_EDGE,padding=2,sticky="nsew",width=18,height=18)
         theme.layout(name+".TButton",[(name,{"sticky":"nsew","children":[
             ("Button.padding",{"sticky":"nsew","children":[("Button.label",{"sticky":""})]})]})])
         theme.configure(name+".TButton",foreground=fg,font=("Segoe UI",10),anchor="center")
@@ -397,6 +410,10 @@ def button(parent,text,action,bg=FIELD,fg=INK,icon=None):
         themes[key]=(name+".TButton",tiles)
     w=ttk.Button(parent,text=text,command=action,style=themes[key][0],image=icon or "",
                  compound="left",cursor="hand2",padding=(10,6) if text else (7,6),width=0)
+    if str(parent.winfo_toplevel()) == ".":
+        # A click must not keep the keyboard focus in the main window: the space bar
+        # stays play and stop instead of pressing the last clicked button again.
+        w.configure(takefocus=False)
     if icon:
         w.image=icon
     return w

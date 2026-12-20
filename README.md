@@ -8,7 +8,7 @@ Lade **Songstudio-Setup.exe** für Windows x64 herunter. Der Installer richtet S
 
 Öffne **Datei → Einstellungen** oder mit **Strg+,**. Über **Nach Updates suchen** prüfst du die aktuelle stabile GitHub-Version. **Update installieren** lädt das Setup, vergleicht Größe und SHA-256-Prüfsumme und startet Songstudio nach der Installation neu. Bei offenen Änderungen kannst du vorher speichern oder abbrechen. Auch aus der portablen Ausgabe startet das Update eine Installation für dein Windows-Konto.
 
-Über **Projekt öffnen** (Strg+O) lädst du Audacity-Projekte (`.aup4`, `.aup3`, `.aup`) oder eigene `.songstudio`-Projekte. Über **Spur hinzufügen** lädst du Instrumental, Gesang, Keyboard oder Melodievorlage, startest eine Aufnahme oder legst eine Notenspur an. Beim Exportieren als WAV oder MP3 verarbeitet Songstudio die erkannten Gesangstakes. [Schnellstart und Tastenkürzel](Schnellstart.txt)
+Über **Projekt öffnen** (Strg+O) lädst du Audacity-Projekte (`.aup4`, `.aup3`, `.aup`) oder eigene `.songstudio`-Projekte. Über **Spur hinzufügen** lädst du Instrumental, Gesang, Keyboard oder Melodievorlage, startest eine Aufnahme oder legst eine Notenspur an. Beim Exportieren als WAV oder MP3 klingt die Datei genau so wie die Wiedergabe mit deinen aktuellen Einstellungen. [Schnellstart und Tastenkürzel](Schnellstart.txt)
 
 ## Aufnehmen, kopieren und einfügen
 
@@ -50,7 +50,7 @@ Startpunkt, Stimmung und Pegel jeder Aufnahme stehen in `Studioquelle/medien/Abg
 
 Beim Laden oder Aufnehmen von Gesang passt Songstudio den Pegel jedes Takes an die gleichzeitig spielende Musik an. Die Originalaufnahme bleibt erhalten. **Auto-Pegel · Korrektur** regelt die Lautstärke relativ zum automatischen Vorschlag. Über **Stimme → Mehr → Pegel zur Musik** kannst du den Abgleich ausschalten.
 
-Wähle die Gesangsspur und starte unter **Stimme** mit **Natürlich**. Unter **Mehr** findest du die Tonart, die Melodievorlage und weitere Klangregler. Markiere einen Refrain und aktiviere **Loop** mit **L**. Der Regler **Original / Auto-Tune** unten macht die Bearbeitung beim Abspielen hörbar. Er verändert den Export nicht. Für den vollständig gemasterten Referenz-Automix wähle **Datei → Exportklang vorhören**. **Spur ohne Effekte** deaktiviert die Bearbeitung einer einzelnen Spur auch im Export.
+Wähle die Gesangsspur und starte unter **Stimme** mit **Natürlich**. Unter **Mehr** findest du die Tonart, die Melodievorlage und weitere Klangregler. Markiere einen Refrain und aktiviere **Loop** mit **L**. Der Regler **Original / Auto-Tune** unten macht die Bearbeitung beim Abspielen hörbar. Der Export übernimmt seine Stellung: Ganz links exportierst du das Original, ganz rechts die Fassung mit Auto-Tune und dazwischen genau die gehörte Mischung. Für den vollständig gemasterten Referenz-Automix wähle **Datei → Exportklang vorhören**. Danach spielt Songstudio diesen Master, und der Export übernimmt ihn, solange du nichts änderst. **Spur ohne Effekte** deaktiviert die Bearbeitung einer einzelnen Spur auch im Export.
 
 Über **Stumm** kannst du die Melodievorlage mithören. **Aktiv** bestimmt unabhängig davon, ob sie zur Tonhöhenkorrektur dient. Die Vorlage selbst bleibt aus dem Export heraus. In den **Einstellungen** kannst du Eingang und Ausgang für Aufnahme und Wiedergabe auswählen.
 

@@ -3,7 +3,7 @@
 (function (root) {
   const SW = root.SW, M = SW.model, F = SW.files, U = SW.ui, B = SW.boardConst;
   const RATE = M.RATE;
-  const VERSION = "0.6.0";
+  const VERSION = "0.6.1";
   const $ = id => document.getElementById(id);
   const AUDIO_TYPES = "audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff,.webm";
   const ROLE_FILES = { Beat: "Instrumental", Gesang: "Gesang", Keyboard: "Keyboard", Melodievorlage: "Melodievorlage" };
@@ -536,6 +536,10 @@
         if (typing) return;
         const handled = this.shortcut(e, ctrl, k, target);
         if (handled) { e.preventDefault(); e.stopPropagation(); }
+      });
+      // A focused button would fire again when space is released; space is play/stop only.
+      document.addEventListener("keyup", e => {
+        if (e.key === " " && !U.anyWindow() && e.target && e.target.tagName === "BUTTON") e.preventDefault();
       });
     }
 

@@ -7,7 +7,7 @@ import tkinter as tk
 import numpy as np
 
 import schnitt
-from instrumente import BASSES, clip_notes
+from instrumente import BASSES
 from mischpult import RATE
 from oberflaeche import ACCENT, COLORS, EDGE, FIELD, INK, LIGHT, SOFT, button
 
@@ -330,10 +330,24 @@ class Arrangement:
         low, high = pitches
         centre = (y+HEADER_BOTTOM+bottom)/2
         scale = (bottom-y-HEADER_BOTTOM-16)/max(12,high-low)
-        for n in clip_notes((clip,)):
-            na, nb = max(a,self.x_at(n.start)), min(b,self.x_at(n.end))
-            if nb > na:
-                mid = centre+((low+high)/2-n.pitch)*scale
+        px = self.geometry()[1]
+        origin = LEFT+(clip.offset-clip.start-self.view_start)*px
+        # Read the clip's score directly. Notes of one pitch that are only a few pixels
+        # wide join into one bar, so a long bass line stays quick to draw when zoomed out.
+        runs = {}
+        for n in clip.asset.score:
+            s, e = max(n.start,clip.start), min(n.end,clip.stop)
+            na, nb = max(a,origin+s*px), min(b,origin+e*px)
+            if s >= e or nb <= na:
+                continue
+            row = runs.setdefault(n.pitch,[])
+            if row and nb-na < 4 and na <= row[-1][1]+1:
+                row[-1][1] = max(row[-1][1],nb)
+            else:
+                row.append([na,nb])
+        for pitch, row in runs.items():
+            mid = centre+((low+high)/2-pitch)*scale
+            for na, nb in row:
                 c.create_rectangle(na,mid-2,max(na+2,nb-1),mid+2,fill=color,outline="",
                                    tags=("clip_detail","note"))
 
@@ -456,7 +470,7 @@ class Arrangement:
             # so recording and pasting create a new one here.
             self.selected, self.rows = -1,()
             self.seek(self.selection_frame(event.x) if event.x >= LEFT else self.cursor)
-            self.inspector()
+            self.inspector_soon()
             self.draw()
             return
         old_rows = self.selected_rows()
@@ -517,7 +531,7 @@ class Arrangement:
                 self.drag = ("range", anchor_row, anchor, self.span())
                 self.update_range(anchor_row, i, anchor, frame)
         if old != i:
-            self.inspector()
+            self.inspector_soon()
         if old_rows != self.selected_rows():
             self.draw()
         else:
@@ -612,7 +626,7 @@ class Arrangement:
             self.selected, self.rows = i,(i,)
             self.region = (clip.offset,clip.end)
             self.cursor = clip.offset
-            self.inspector()
+            self.inspector_soon()
             self.draw()
 
     def pointer(self, event):

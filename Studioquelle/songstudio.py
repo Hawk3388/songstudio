@@ -12,7 +12,7 @@ import numpy as np
 import sounddevice as sd
 
 from mischpult import Asset, Clip, KEYS, Mixer, RATE, ROLES, Track, chroma, from_file, load_project, read_sample, save_project
-from autoexport import audition, export_mix, export_master
+from autoexport import audition, export_blend, export_master
 from einstellungen import Settings, export_types, saved_devices
 import updates
 from transport import Transport, devices
@@ -124,9 +124,13 @@ class Studio(Arrangement):
                 actions["<Control-"+key+">"] = action
         for key, action in actions.items():
             def handler(event, act=action, shortcut=key):
-                if event.widget.winfo_toplevel() != self.root:
+                widget = event.widget
+                if isinstance(widget, str):
+                    # The focused widget was just rebuilt, for example in the side panel.
+                    widget = self.root
+                if widget.winfo_toplevel() != self.root:
                     return
-                kind = event.widget.winfo_class()
+                kind = widget.winfo_class()
                 if self.roll is not None:
                     if kind=="Spinbox" and shortcut not in ("<Escape>","<space>","<Control-s>"):
                         return
@@ -136,8 +140,8 @@ class Studio(Arrangement):
                     return
                 if kind=="TCombobox" and not shortcut.startswith("<Control-"):
                     return
-                if event.keysym == "space" and kind in ("Button","TButton","Checkbutton"):
-                    return
+                # In the main window the space bar always starts and stops playback or a
+                # recording, even when a clicked button still has the keyboard focus.
                 act()
                 return "break"
             self.root.bind(key, handler)
@@ -688,7 +692,7 @@ class Studio(Arrangement):
                 tracks,notes = result
                 self.reset_project(tracks,None,Path(path).stem)
                 n = sum(t.auto_mix and not t.mute for t in tracks)
-                self.info(f"Audacity-Import · {len(tracks)} Spuren · Automix beim Export für {n} Gesangsspur(en)."
+                self.info(f"Audacity-Import · {len(tracks)} Spuren · Automix für {n} Gesangsspur(en)."
                           if n else f"Audacity-Import · {len(tracks)} Spuren · Export mit den Spureinstellungen.")
                 if notes:
                     message(self.root,"Hinweise zum Audacity-Import","\n\n".join(notes))
@@ -765,6 +769,9 @@ class Studio(Arrangement):
             return
         tracks, cached = self.tracks, self.mix if self.rev == self.mix_rev else None
         master = self.master
+        # The export is what playback sounds like now, including the Original/Auto-Tune control.
+        vocals = any(t.role=="Gesang" and t.clips for t in tracks)
+        blend = self.transport.blend if vocals else 1
         guides, length = self.guides, len(self.listen_mix)
         self.busy = True
         dialog = ExportProgress(self.root, self.project_name() if preview else Path(path).name, preview)
@@ -778,9 +785,11 @@ class Studio(Arrangement):
                 audio = audition(tracks, self.mixer, cached, progress)
                 return audio, (vorhoeren.monitor(audio, guides, length)
                                if audio is not None else None)
-            if master is not None:
+            # After "Exportklang vorhören" playback is the master, so the export is too.
+            if master is not None and blend >= 1:
                 return export_master(path, master, progress)
-            return export_mix(path, tracks, self.mixer, cached, progress=progress)
+            return export_blend(path, tracks, self.mixer, master if master is not None else cached,
+                                blend, progress, vocals)
 
         def finish(result):
             self.busy = False
@@ -1112,7 +1121,19 @@ class Studio(Arrangement):
             self.side_view.update_idletasks()
             self.side_view.yview_moveto(1)
 
+    def inspector_soon(self):
+        """Rebuild the side panel after the board has shown the new selection.
+
+        A click then answers at once. Quick clicks on several tracks build the panel once.
+        """
+        if getattr(self,"inspector_job",None) is None:
+            self.inspector_job=self.root.after_idle(self.inspector)
+
     def inspector(self):
+        job=getattr(self,"inspector_job",None)
+        if job is not None:
+            self.inspector_job=None
+            self.root.after_cancel(job)
         p=self.side
         for w in p.winfo_children():
             w.destroy()
@@ -1200,7 +1221,7 @@ class Studio(Arrangement):
                        FIELD if active else SUB,ACCENT if active else LIGHT).pack(fill="x",pady=2)
             button(p,"Effekte zurücksetzen",lambda:self.edit(hall=0,choir=0,room=False),PAPER,SOFT).pack(fill="x",pady=4)
             return
-        self.switch("Automix beim Export","auto_mix",t)
+        self.switch("Automix","auto_mix",t)
         self.section("Tonhöhe")
         presets=tk.Frame(p,bg=SUB,padx=3,pady=3)
         presets.pack(fill="x",pady=(2,7))

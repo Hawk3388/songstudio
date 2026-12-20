@@ -1,6 +1,6 @@
 """Audio, nichtdestruktive Spuren und selbstenthaltende Songstudio-Projekte."""
-from dataclasses import dataclass, field, replace
-from functools import lru_cache
+from dataclasses import dataclass, field, fields, replace
+from functools import cached_property, lru_cache
 import json
 import math
 import os
@@ -164,8 +164,9 @@ class Track:
         """What renders the notes: a sound name or the imported Sample."""
         return self.sample if self.instrument == instrumente.CUSTOM else self.instrument
 
-    @property
+    @cached_property
     def notes(self):
+        # A track never changes, so its notes are worked out once.
         return tuple(instrumente.clip_notes(self.clips)) if self.instrument else ()
 
     @property
@@ -463,8 +464,9 @@ def save_project(path, tracks):
             assets = {}
             sounds = {}
             for t in tracks:
-                entry = {k: v for k, v in vars(t).items()
-                         if k not in ("asset", "start", "stop", "offset", "extra_clips","clip_name","sample")}
+                # Only real fields: cached values such as notes stay out of the file.
+                entry = {f.name: getattr(t, f.name) for f in fields(t)
+                         if f.name not in ("asset", "start", "stop", "offset", "extra_clips","clip_name","sample")}
                 entry["clips"] = []
                 if t.instrument:
                     notes = t.notes

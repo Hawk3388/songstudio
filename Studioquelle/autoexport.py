@@ -8,6 +8,7 @@ import soundfile as sf
 
 import effekte
 from mischpult import Mixer, RATE, atomic_file, export
+import vorhoeren
 
 
 def load_processor():
@@ -46,6 +47,43 @@ def export_master(path, master, progress):
         raise ValueError("Bitte WAV oder MP3 als Dateiendung wählen.")
     progress(100, "Export abgeschlossen")
     return "Referenz-Automix"
+
+
+def blend_name(blend, vocals=True):
+    if not vocals:
+        return "Spurmix"
+    if blend >= 1:
+        return "Mix mit Auto-Tune"
+    return "Original" if blend <= 0 else f"Mix aus Original und Auto-Tune ({round(blend*100)} % Auto-Tune)"
+
+
+def export_blend(path, tracks, mixer, cached, blend, progress=lambda value, text: None, vocals=True):
+    """Export exactly what playback sounds like with the current settings.
+
+    The Original/Auto-Tune control mixes the processed and the unprocessed version,
+    as the transport does. The melody guide is only for listening and stays out.
+    """
+    if Path(path).suffix.lower() not in (".mp3", ".wav"):
+        raise ValueError("Bitte WAV oder MP3 als Dateiendung wählen.")
+    audio = None
+    if blend > 0:
+        progress(20, "Spuren mischen")
+        audio = vorhoeren.normalize(np.array(cached if cached is not None else mixer.render(tracks)[0],
+                                             dtype=np.float32, copy=True))
+    if blend < 1:
+        progress(45, "Original mischen")
+        raw = vorhoeren.prepare([t for t in tracks if t.role != "Melodievorlage"])[0]
+        if audio is None:
+            audio = raw
+        else:
+            mixed = np.zeros((max(len(audio), len(raw)), 2), np.float32)
+            mixed[:len(raw)] += raw*(1-blend)
+            mixed[:len(audio)] += audio*blend
+            audio = vorhoeren.normalize(mixed)
+    progress(75, "Audiodatei schreiben")
+    export(path, audio)
+    progress(100, "Export abgeschlossen")
+    return blend_name(blend, vocals)
 
 
 def audition(tracks, mixer, cached, progress):

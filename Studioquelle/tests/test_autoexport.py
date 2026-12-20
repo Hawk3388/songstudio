@@ -11,7 +11,8 @@ import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from audacity_import import assign_export_roles
-from autoexport import export_mix
+from autoexport import export_blend, export_mix
+import vorhoeren
 from mischpult import Asset, Clip, Mixer, RATE, Track, load_project, save_project
 import profi_mix
 
@@ -88,6 +89,23 @@ class AutoexportTests(unittest.TestCase):
             audio = sf.read(path)[0]
             self.assertTrue(np.isfinite(audio).all())
             self.assertGreater(np.max(np.abs(audio - beat.clip)), .02)
+            processor.assert_not_called()
+
+    def test_export_follows_original_autotune_control(self):
+        beat, guide, voice, _ = self.tracks
+        tracks = [beat, guide, voice]
+        tuned = Mixer().render(tracks)[0]
+        raw = vorhoeren.prepare([beat, voice])[0]
+        self.assertGreater(np.max(np.abs(tuned[:len(raw)] - raw)), .01)
+        with tempfile.TemporaryDirectory() as folder, patch("autoexport.load_processor") as processor:
+            path = Path(folder) / "mix.wav"
+            self.assertEqual(export_blend(path, tracks, Mixer(), tuned, 0), "Original")
+            np.testing.assert_allclose(sf.read(path, dtype="float32")[0], raw, atol=1e-4)
+            self.assertIn("50 %", export_blend(path, tracks, Mixer(), tuned, .5))
+            expected = vorhoeren.normalize(.5*raw + .5*vorhoeren.normalize(tuned.copy())[:len(raw)])
+            np.testing.assert_allclose(sf.read(path, dtype="float32")[0], expected, atol=1e-4)
+            self.assertEqual(export_blend(path, tracks, Mixer(), tuned, 1), "Mix mit Auto-Tune")
+            np.testing.assert_allclose(sf.read(path, dtype="float32")[0], vorhoeren.normalize(tuned.copy()), atol=1e-4)
             processor.assert_not_called()
 
     def test_reference_export_keeps_attacks_on_timeline(self):

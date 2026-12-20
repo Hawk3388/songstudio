@@ -226,13 +226,23 @@ class ArrangementTests(unittest.TestCase):
             self.assertIs(app.master, master)
             self.assertFalse(np.array_equal(app.listen_mix, app.master))
             self.assertEqual(app.transport.mode,"play")
-            app.compare.set(0)
+            # The export is what playback plays: the master on the right, the original on the left.
             dest=Path(folder)/"mix.wav"
             with patch("songstudio.filedialog.asksaveasfilename", return_value=str(dest)):
                 app.export_dialog()
                 drain()
             self.assertIsNone(self.root.grab_current())
             np.testing.assert_array_equal(sf.read(dest)[0], master)
+            app.compare.set(0)
+            with patch("songstudio.filedialog.asksaveasfilename", return_value=str(dest)):
+                app.export_dialog()
+                drain()
+            import vorhoeren
+            original = vorhoeren.prepare([app.tracks[0], voice])[0]
+            np.testing.assert_allclose(sf.read(dest, dtype="float32")[0], original, atol=1e-4)
+            app.compare.set(1)
+            # Buttons in the main window keep no keyboard focus, so the space bar stays play and stop.
+            self.assertIn(str(app.record_btn.cget("takefocus")), ("0","False"))
             app.edit(gain=-3)
             self.assertIsNone(app.master)
             drain()
