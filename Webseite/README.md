@@ -2,7 +2,7 @@
 
 Songstudio im Browser, ohne Installation. Die Oberfläche entspricht der Desktop-App: oben eine Leiste mit **Datei**, **Bearbeiten**, Transport und **Spur hinzufügen**, in der Mitte die Spuren, rechts die Einstellungen der gewählten Spur.
 
-**Alles bleibt auf dem eigenen Gerät.** Audiodateien und Aufnahmen werden im Browser verarbeitet und nur dort gespeichert (IndexedDB). Die Seite schickt nichts an einen Server. Nach dem Schließen und erneuten Öffnen ist der letzte Song wieder da. Mit **Datei → Projekt speichern** lädst du ihn als `.songstudio` herunter.
+**Alles bleibt auf dem eigenen Gerät.** Audiodateien und Aufnahmen werden im Browser verarbeitet und nur dort gespeichert (IndexedDB). Die Seite schickt nichts an einen Server. Jede Änderung wird automatisch gespeichert, auch wenn du den Tab direkt danach schließt. Nach dem Schließen und erneuten Öffnen ist der letzte Song wieder da, solange du denselben Browser mit demselben Profil nutzt. Ein privates Fenster oder das Löschen der Websitedaten entfernt die Sitzung. Mit **Datei → Projekt speichern** lädst du ihn als `.songstudio` herunter.
 
 ## Was geht
 

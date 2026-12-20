@@ -46,6 +46,16 @@
       requestAnimationFrame(this.frame);
       this.render();
       this.restore();
+      // Save at once when the tab is hidden or closed, so the last change is never lost.
+      const flush = () => {
+        if (!this.saveTimer || this.restoring) return;
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+        SW.store.pending(this.sessionState());
+        this.saveNow();
+      };
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); });
+      root.addEventListener("pagehide", flush);
     }
 
     // ---------- Basics ----------
@@ -1250,17 +1260,20 @@
     // ---------- Session ----------
     persist() {
       clearTimeout(this.saveTimer);
-      this.saveTimer = setTimeout(() => this.saveNow(), 400);
+      this.saveTimer = setTimeout(() => { this.saveTimer = null; this.saveNow(); }, 400);
+    }
+
+    sessionState() {
+      return {
+        version: 1, name: this.name, cursor: this.cursor, selected: this.selected,
+        tracks: this.tracks.map(t => Object.assign({}, t)),
+      };
     }
 
     async saveNow() {
       if (this.restoring) return;
-      const state = {
-        version: 1, name: this.name, cursor: this.cursor, selected: this.selected,
-        tracks: this.tracks.map(t => Object.assign({}, t)),
-      };
       try {
-        await SW.store.save(state, this.assets);
+        await SW.store.save(this.sessionState(), this.assets);
         this.saveError = false;
       } catch (error) {
         if (!this.saveError) this.info("Die Sitzung konnte nicht im Browser gespeichert werden. Speichere dein Projekt als Datei (Strg+S).");
