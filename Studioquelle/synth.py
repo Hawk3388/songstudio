@@ -1,4 +1,4 @@
-"""Band-limited subtractive synthesizer for Pluck, Fläche, Bass and 808.
+"""Band-limited subtractive synthesizer for basses, leads, drums and risers.
 
 Every filter position has its own wavetable, built from the exact harmonics of
 the played key. The filter moves by fading between neighbouring tables, so it
@@ -11,7 +11,9 @@ from pegel import RATE
 
 BLOCK = 2**16
 STEPS = 48
-SOUNDS = ("Bass","808","Pluck","Fläche")
+# Drums ring out in full however short the tile is. Seconds at the default decay.
+DRUMS = {"Kick":.42, "Clap":.45, "Hi-Hat":.12, "Hi-Hat offen":.5, "Crash":2.6}
+SOUNDS = ("Bass","808","808 Slide","Pluck","Fläche","Bläser","Riser")+tuple(DRUMS)
 
 
 def frequency(pitch):
@@ -32,8 +34,11 @@ def tables(hz, cutoffs, shape, resonance, poles):
     return np.concatenate((waves,waves[:,:1]),axis=1)
 
 
-def oscillators(hz, cutoff, shape, voices, resonance=.9, poles=4):
-    """Sum detuned voices into stereo. Each voice is (cents, phase, pan, gain)."""
+def oscillators(hz, cutoff, shape, voices, resonance=.9, poles=4, cycles=None):
+    """Sum detuned voices into stereo. Each voice is (cents, phase, pan, gain).
+
+    A moving pitch comes as cycles since the start and must not rise far above hz.
+    """
     low, high = float(cutoff.min()), float(cutoff.max())*1.001
     waves = tables(hz,np.geomspace(low,high,STEPS),shape,resonance,poles)
     size = waves.shape[1]-1
@@ -47,7 +52,11 @@ def oscillators(hz, cutoff, shape, voices, resonance=.9, poles=4):
         lower *= size+1
         time = np.arange(start,start+len(part))
         for cents, phase, pan, gain in voices:
-            at = (phase+time*(hz*2**(cents/1200)/RATE))%1*size
+            if cycles is None:
+                turns = time*(hz*2**(cents/1200)/RATE)
+            else:
+                turns = cycles[start:start+len(part)]*2**(cents/1200)
+            at = (phase+turns)%1*size
             index = at.astype(np.int64)
             between = (at-index).astype(np.float32)
             index += lower
@@ -138,9 +147,108 @@ def sub808(hz, t, brightness, velocity):
     return .25*body, .0015
 
 
-def voice(sound, pitch, frames, velocity, brightness):
+def slide808(hz, t, brightness, velocity, hold):
+    """One attack. In the middle of the tile the same tone glides up an octave."""
+    glide = np.clip((t-.42*hold)/min(.22,.36*hold),0,1)
+    glide = glide*glide*(3-2*glide)
+    freq = hz*2**glide+min(95,hz*1.8)*np.exp(-t/.021)
+    drive = (1.2+.048*brightness)*(velocity/96)**.8*min(1,(330/hz)**.5)
+    body = np.tanh(drive*np.sin(2*np.pi*np.cumsum(freq)/RATE))/np.tanh(drive)
+    return .235*body*np.exp(-t/1.3), .0015
+
+
+def brass(hz, t, brightness, velocity):
+    # Players scoop into the note, open up and add vibrato only to longer tones.
+    tone = opened(brightness,velocity)
+    bend = -1.2*np.exp(-t/.026)+.1*np.sin(2*np.pi*5.3*t)*np.clip((t-.35)/.4,0,1)
+    bloom = (1-np.exp(-t/.028))*(.6+.4*np.exp(-t/.25))
+
+    def horn(k):
+        f = k*hz
+        return (1+1.6*np.exp(-((f-620)/330)**2)+1.3*np.exp(-((f-1500)/480)**2)
+                +.7*np.exp(-((f-2900)/700)**2))/k
+
+    k = np.arange(1,max(2,int(4500/hz)+1))
+    cutoff = np.clip((hz/261.6)**.4*tone*(350+6500*bloom),hz*1.1,18000)
+    voices = ((0,0,0,1.), (-6,.31,-.75,.75), (7,.67,.75,.75))
+    body = oscillators(hz,cutoff,horn,voices,.8,2,np.cumsum(hz*2**(bend/12))/RATE)
+    body *= (bloom**.5/np.sqrt(np.sum(horn(k)**2)))[:,None]
+    raw = np.random.default_rng(41).standard_normal(len(t))
+    breath = signal.sosfilt(signal.butter(2,(1500,7000),"bandpass",fs=RATE,output="sos"),raw)
+    body = np.tanh(1.1*body)+.02*(breath*bloom)[:,None]
+    return .235*(261.6/hz)**.1*body, .003
+
+
+def riser(hz, t, brightness, velocity, hold):
+    """Noise and a tone climb until the tile ends, whatever its length."""
+    tone = opened(brightness,velocity)
+    p = np.clip(t/hold,0,1)
+    top = 2*hz
+    cycles = np.cumsum(top*4**(p-1))/RATE
+    cutoff = np.clip(tone*400*20**p,min(top*1.1,15000),18000)
+    lead = oscillators(top,cutoff,saw,((-8,.1,-.6,.7),(8,.6,.6,.7)),.9,2,cycles)*p[:,None]**2.5
+    air = np.zeros((len(t),2))
+    for channel in range(2):
+        raw = np.random.default_rng(61+channel).standard_normal(len(t))
+        for i, low in enumerate((300,750,1900,4700)):
+            band = signal.butter(1,(low,low*2.5),"bandpass",fs=RATE,output="sos")
+            air[:,channel] += signal.sosfilt(band,raw)*np.exp(-((3.4*p-i)/.75)**2)
+    return .19*(air*p[:,None]**1.6+.5*min(1.6,tone)*lead), .003
+
+
+def drum(sound, pitch, frames, brightness, velocity, release):
+    """A one-shot. C4 is the natural pitch, "Ausklang" stretches the decay."""
+    ring = release/(DRUMS[sound]*RATE) if release else 1
+    t = np.arange(min(frames,round(DRUMS[sound]*ring*RATE)))/RATE
+    pitched = 2**((pitch-60)/12)
+    tone = opened(brightness,velocity)
+
+    def air(seed, low, high):
+        high = min(high*pitched**.5*tone**.5,18500)
+        low = min(low*pitched**.5,.6*high)
+        raw = np.random.default_rng(seed).standard_normal(len(t))
+        return signal.sosfilt(signal.butter(2,(low,high),"bandpass",fs=RATE,output="sos"),raw)
+
+    if sound == "Kick":
+        # A fast fall from the beater to the body, saturated so that phones play it.
+        phase = 2*np.pi*pitched*(52*t-150*.028*np.expm1(-t/.028))
+        body = np.tanh(1.8*np.sin(phase)*np.exp(-t/(.13*ring)))
+        body = .62*body+.3*tone**.5*air(29,1500,7000)*np.exp(-t/.003)
+    elif sound == "Clap":
+        # Several hands a few milliseconds apart, then the room.
+        level = .8*np.exp(-np.maximum(0,t-.031)/(.085*ring))*(t >= .031)
+        for start in (0,.011,.022):
+            level += np.exp(-np.maximum(0,t-start)/.007)*(t >= start)
+        middle = air(31,800,5500)
+        body = np.stack([middle+.55*air(seed,900,8000) for seed in (32,33)],1)*level[:,None]
+        body = .42*(body+(.25*np.sin(2*np.pi*195*pitched*t)*np.exp(-t/.05))[:,None])
+    elif sound == "Crash":
+        body = np.stack([air(seed,2500,14000) for seed in (37,38)],1)*np.exp(-t/(.6*ring))[:,None]
+        body *= .2
+    else:
+        metal = sum(np.sign(np.sin(2*np.pi*f*pitched**.5*t)) for f in (3170,4210,5410,6350,7890,8730))/6
+        high = min(15500*tone**.5*pitched**.5,18500)
+        sos = signal.butter(3,(min(7000*pitched**.5,.6*high),high),"bandpass",fs=RATE,output="sos")
+        body = signal.sosfilt(sos,metal+.7*np.random.default_rng(43).standard_normal(len(t)))
+        body *= .32*np.exp(-t/((.022 if sound=="Hi-Hat" else .12)*ring))
+    fade = min(len(t),round(.01*RATE))
+    body = body.reshape(len(t),-1)
+    body[len(t)-fade:] *= np.linspace(1,0,fade)[:,None]
+    result = np.zeros((frames,body.shape[1]))
+    result[:len(t)] = body
+    return result, .0003
+
+
+def voice(sound, pitch, frames, velocity, brightness, release=0):
     """Return the raw voice and its attack in seconds. Pluck and pad are stereo."""
+    if sound in DRUMS:
+        return drum(sound,pitch,frames,brightness,velocity,release)
     t = np.arange(frames)/RATE
-    render = {"Bass":bass,"808":sub808,"Pluck":pluck,"Fläche":pad}[sound]
+    if sound in ("808 Slide","Riser"):
+        # Their movement follows the length of the tile, not the release behind it.
+        render = slide808 if sound == "808 Slide" else riser
+        body, attack = render(frequency(pitch),t,brightness,velocity,max(1,frames-release)/RATE)
+        return body.reshape(frames,-1), attack
+    render = {"Bass":bass,"808":sub808,"Pluck":pluck,"Fläche":pad,"Bläser":brass}[sound]
     body, attack = render(frequency(pitch),t,brightness,velocity)
     return body.reshape(frames,-1), attack

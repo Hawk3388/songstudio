@@ -26,9 +26,15 @@ Wähle auf der Startseite **Notenspur erstellen** oder im Projekt **Spur hinzuf�
 - Die Leertaste spielt alle hörbaren Spuren zusammen. Ziehe oben auf der Taktleiste einen Bereich auf und aktiviere **Loop** mit **L**. Mit **Alle Spuren** kehrst du zur Übersicht zurück. Ein Doppelklick in die Notenspur oder **Noten bearbeiten** rechts öffnet sie wieder.
 - In der Übersicht bearbeitest du Notenspuren wie Aufnahmen. Die Noten liegen dort in Notenclips. Ein Klick auf den Clipnamen markiert den Clip, Ziehen am Namen verschiebt ihn. Kopieren, Einfügen, Teilen, Duplizieren und Löschen funktionieren wie bei Audioclips. Neue Noten außerhalb der Clips bekommen in der Piano-Roll einen eigenen Clip. Projekte mit verschobenen oder geteilten Notenclips brauchen mindestens Songstudio 0.5.5.
 
-**Bass** ist ein runder, gehaltener Synthbass. **808** beginnt mit einem kurzen Tonhöhenabfall und klingt danach langsam aus. Beide erzeugen den Ton ohne Saitenaufnahmen. Für gezupfte Töne wähle **E-Bass**, für einen Plektrumanschlag **Pick-Bass**. Auch bestehende Spuren mit dem Klang „Bass“ spielen ab Version 0.5.1 mit dem Synthbass. Für den gezupften Klang aus 0.5.0 wähle „E-Bass“. Projekte mit „808“ oder „E-Bass“ brauchen mindestens 0.5.1.
+Die Klangauswahl enthält das, was man für einen kompletten Song braucht:
 
-Für Melodien gibt es E-Piano, Wurli, Gitarre, Pluck und Fläche. **Pluck** ist ein kurzer, breiter Synthesizerton mit hellem Anschlag. **Fläche** schwillt an und eignet sich für lange Akkorde. Bei den Synthesizerklängen öffnen Brillanz und Anschlag das Filter: Höhere Werte klingen heller und schärfer. Über **Formen** regelst du Brillanz, Ausklang und Raum pro Spur. **Anschlag** bestimmt die Stärke der ausgewählten und der nächsten Noten. Beim E-Piano und Wurli wechseln je nach Anschlag die Aufnahmen. Beginne für eine ruhigere Melodie mit „Leise“ und betone einzelne Noten mit „Normal“ oder „Kräftig“.
+- **Bass:** **808** beginnt mit einem kurzen Tonhöhenabfall und klingt danach langsam aus. **808 Slide** gleitet in der Mitte der Note eine Oktave nach oben. **Bass** ist ein runder, gehaltener Synthbass.
+- **Melodie:** **E-Piano**, **Gitarre**, **Pluck** (kurzer, breiter Synthesizerton), **Fläche** (schwillt an, für lange Akkorde) und **Bläser** (rutschen kurz in den Ton, für Riffs).
+- **Drums und Effekte:** **Kick**, **Clap**, **Hi-Hat**, **Hi-Hat offen** und **Crash** klingen immer ganz aus, egal wie kurz die Note ist. In Originalhöhe spielen sie auf C4. Der **Riser** steigt genau bis zum Ende der Note an, zum Beispiel über vier Takte vor einem Drop. Lege für jeden Schlagzeugklang eine eigene Spur an, über **Spur hinzufügen → Drums**.
+
+E-Bass, Pick-Bass und Wurli stehen nicht mehr in der Auswahl. Ältere Projekte spielen sie unverändert. Projekte mit 808 Slide, Bläser oder einem Klang aus Drums und Effekte lassen sich mit Version 0.6.1 und älter nicht öffnen.
+
+Bei den Synthesizerklängen öffnen Brillanz und Anschlag das Filter: Höhere Werte klingen heller und schärfer. Über **Formen** regelst du Brillanz, Ausklang und Raum pro Spur. **Anschlag** bestimmt die Stärke der ausgewählten und der nächsten Noten. Beim E-Piano wechseln je nach Anschlag die Aufnahmen. Beginne für eine ruhigere Melodie mit „Leise“ und betone einzelne Noten mit „Normal“ oder „Kräftig“.
 
 ### Eigener Klang
 

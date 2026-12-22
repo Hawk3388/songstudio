@@ -1,6 +1,7 @@
 """Instrumentenspuren im Editor, Projekt und fertigen Audiomix."""
 from dataclasses import replace
 import gc
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -17,7 +18,7 @@ from arrangement import LEFT
 from autoexport import export_mix
 from autoexport import timeline
 import instrumente
-from instrumente import BASSES, Note, SOUNDS, retime
+from instrumente import BASSES, DRUMS, NEW_SOUNDS, Note, OLD_SOUNDS, SOUNDS, retime
 from klangabgleich import loudness
 import sampler
 from mischpult import Asset, Clip, Mixer, RATE, Track, load_project, save_project
@@ -37,9 +38,13 @@ def treble(samples):
     return spectrum[round(1500*len(samples)/RATE):].sum()/spectrum.sum()
 
 
+# Drums and moving sounds have no steady pitch to measure.
+PITCHED = tuple(s for s in SOUNDS+OLD_SOUNDS if s not in DRUMS+("808 Slide",))
+
+
 class InstrumentTests(unittest.TestCase):
     def test_sounds_are_in_tune_and_balanced_across_the_keyboard(self):
-        for sound in SOUNDS:
+        for sound in PITCHED:
             levels = []
             for pitch in range(28,53,3) if sound in BASSES else range(48,91,3):
                 with self.subTest(sound=sound,pitch=pitch):
@@ -106,8 +111,50 @@ class InstrumentTests(unittest.TestCase):
                 self.assertGreater(last,.75*first)
                 self.assertLess(np.max(abs(note[:30])),.01)
 
+    def test_drums_ring_out_however_short_the_tile_is(self):
+        for sound in ("Kick","Clap","Hi-Hat","Hi-Hat offen","Crash"):
+            with self.subTest(sound=sound):
+                short, long = (instrumente.synthesize(sound,(Note(0,n,60),),(55,40,0)) for n in (900,RATE))
+                n = min(len(short),len(long))
+                np.testing.assert_allclose(short[:n],long[:n],atol=.02)
+                self.assertGreater(len(short),4000)
+                self.assertLess(np.argmax(abs(short).max(axis=1)),.1*RATE)
+                more = instrumente.synthesize(sound,(Note(0,900,60),),(55,80,0))
+                self.assertGreater(len(more),1.8*len(short)-900)
+
+    def test_riser_and_slide_follow_the_length_of_the_tile(self):
+        for seconds in (1,4):
+            n = seconds*RATE
+            riser = instrumente.synthesize("Riser",(Note(0,n,60),),(55,40,0))
+            levels = [np.std(riser[n*k//4:n*(k+1)//4]) for k in range(4)]
+            self.assertEqual(levels,sorted(levels))
+            self.assertLess(len(riser)-n,.2*RATE)
+            slide = instrumente.synthesize("808 Slide",(Note(0,n,36),),(55,40,0)).mean(axis=1)
+            for part, hz in ((slide[round(.2*n):round(.4*n)],65.41),(slide[round(.8*n):n],130.81)):
+                spectrum = abs(np.fft.rfft(part*np.hanning(len(part)),2**18))
+                self.assertAlmostEqual(np.argmax(spectrum)*RATE/2**18,hz,delta=2.5)
+
+    def test_horns_hold_long_notes_and_scoop_into_them(self):
+        note = tone("Bläser",60,8*RATE)
+        self.assertGreater(np.std(note[6*RATE:7*RATE]),.7*np.std(note[RATE:2*RATE]))
+        self.assertLess(np.std(note[:200]),.3*np.std(note[RATE:2*RATE]))
+
+    def test_removed_sounds_still_play_and_new_ones_need_a_newer_version(self):
+        self.assertFalse(set(OLD_SOUNDS)&set(SOUNDS))
+        with tempfile.TemporaryDirectory() as folder:
+            for sound in OLD_SOUNDS+NEW_SOUNDS:
+                path = Path(folder)/"Klang.songstudio"
+                lane = Track.instrument_track("Spur",sound).with_notes([Note(0,RATE//2,48)])
+                save_project(path,[lane])
+                with ZipFile(path) as archive:
+                    version = json.loads(archive.read("projekt.json"))["version"]
+                self.assertEqual(version,10 if sound in NEW_SOUNDS else 7)
+                loaded, = load_project(path)
+                self.assertEqual(loaded.instrument,sound)
+                self.assertGreater(abs(loaded.asset.samples).max(),.01)
+
     def test_velocity_changes_character_and_long_notes_decay(self):
-        for sound in SOUNDS:
+        for sound in SOUNDS+OLD_SOUNDS:
             with self.subTest(sound=sound):
                 pitch = 36 if sound in BASSES else 64
                 quiet = tone(sound,pitch,RATE,32)
@@ -147,12 +194,13 @@ class InstrumentTests(unittest.TestCase):
             np.testing.assert_array_equal(samples,Mixer().render([loaded])[0])
 
     def test_pitch_and_envelope(self):
-        for sound in SOUNDS:
+        for sound in SOUNDS+OLD_SOUNDS:
             data = tone(sound,69,RATE)
             self.assertEqual(len(data),RATE)
             self.assertEqual(data[0],0)
             self.assertEqual(data[-1],0)
-            self.assertAlmostEqual(np.argmax(np.abs(np.fft.rfft(data))),440,delta=2)
+            if sound in PITCHED:
+                self.assertAlmostEqual(np.argmax(np.abs(np.fft.rfft(data))),440,delta=2)
         with self.assertRaises(ValueError):
             Note(0,0,45)
         with self.assertRaises(ValueError):
@@ -423,6 +471,11 @@ class RollTests(unittest.TestCase):
         for sound in BASSES:
             roll.set_sound(sound)
             self.assertEqual(roll.notes,original)
+        offered = roll.sound.cget("values")
+        self.assertEqual(tuple(offered[:len(SOUNDS)]),SOUNDS)
+        # Pick-Bass is no longer on offer, but a track that has it still shows it.
+        self.assertNotIn("Pick-Bass",offered)
+        self.assertEqual(roll.sound.get(),"Pick-Bass")
 
     def test_edit_return_reopen(self):
         app, roll = self.app, self.roll
@@ -632,6 +685,11 @@ class RollTests(unittest.TestCase):
         self.assertIs(app.tracks[0],beat)
         self.assertEqual(roll.notes[0].start,round(RATE*60/90))
         roll.leave()
+        app.add_instrument("Kick")
+        self.assertEqual((app.roll.track.name,app.roll.track.bpm),("Drums 1",90))
+        app.roll.leave()
+        app.undo()
+        self.root.update()
         app.add_instrument("Bass")
         self.assertEqual(app.roll.track.bpm,90)
         with tempfile.TemporaryDirectory() as folder:

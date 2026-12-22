@@ -24,7 +24,7 @@ import melodie
 import schnitt
 from arrangement import Arrangement, CLIP_INSET, HEADER_BOTTOM, LEFT, ROW, RULER, timestamp
 from pianoroll import PianoRoll
-from instrumente import BASSES, CUSTOM, HIGH, LOW, name as note_name
+from instrumente import BASSES, CUSTOM, DRUMS, HIGH, LOW, name as note_name
 from oberflaeche import (BG, PAPER, INK, SOFT, DARK, GRID, LIGHT, ACCENT, SUB, FIELD,
                         EDGE, COLORS, ROLE_ICON, Dropdown, Compare, ExportProgress, Artwork, Window,
                         message, prompt, style, button, label, rule, toggle)
@@ -326,7 +326,7 @@ class Studio(Arrangement):
             Settings(self)
 
     def instrument_commands(self, menu):
-        for text, sound in (("Bass","Bass"),("Melodie","E-Piano")):
+        for text, sound in (("Bass","Bass"),("Melodie","E-Piano"),("Drums","Kick")):
             menu.add_command(label=text,image=self.art.icon("keys","muted"),compound="left",
                              command=lambda s=sound:self.add_instrument(s))
         menu.add_command(label="Eigener Klang …",image=self.art.icon("keys","muted"),compound="left",
@@ -373,7 +373,7 @@ class Studio(Arrangement):
         if not self.editable():
             return
         self.stop()
-        name = self.free_name("Bass" if sound in BASSES else "Melodie")
+        name = self.free_name("Bass" if sound in BASSES else "Drums" if sound in DRUMS else "Melodie")
         bpm = next((t.bpm for t in self.tracks if t.instrument),120)
         t = Track.instrument_track(name,sound,bpm)
         row = len(self.tracks)

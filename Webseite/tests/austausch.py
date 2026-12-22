@@ -31,7 +31,7 @@ const fs = require('fs');
   const own = tracks.findIndex(t => t.sample);
   tracks[own] = Object.assign({}, tracks[own], { sample: Object.assign({}, tracks[own].sample, { root: 55 }) });
   // A note clip moved in the browser keeps its place in the desktop app.
-  let extra = M.withContent(M.makeTrack({ name: 'Aus dem Web', role: 'Keyboard', instrument: 'Pluck' }), [], [[44100, 66150, 64, 96]]);
+  let extra = M.withContent(M.makeTrack({ name: 'Aus dem Web', role: 'Keyboard', instrument: 'Bläser' }), [], [[44100, 66150, 64, 96]]);
   extra = M.moveClip(extra, 0, 3 * 88200 + 500);
   const parts = F.saveSongstudio(tracks.concat([extra]), assets);
   fs.writeFileSync(process.argv[3], Buffer.concat(parts.map(p => Buffer.from(p.buffer, p.byteOffset, p.byteLength))));
@@ -46,7 +46,7 @@ def main():
     mono = Asset(rng.uniform(-.5, .5, (30000, 1)).astype("float32"))
     beat = Track(stereo, "Beat", "Beat", 44100)
     voice = Track(mono, "Stimme", "Gesang", 20000, start=1000, offset=5000, strength=76)
-    keys = Track(Asset(np.zeros((1, 2), "float32")), "Bass 1", "Keyboard", 0, instrument="808").with_notes(
+    keys = Track(Asset(np.zeros((1, 2), "float32")), "Bass 1", "Keyboard", 0, instrument="808 Slide").with_notes(
         [instrumente.Note(0, 22050, 36, 96), instrumente.Note(22050, 44100, 43, 110)])
     # A split note clip, the second half moved: the browser must keep both clips.
     keys = schnitt.move_clip(schnitt.split(keys, (22050,)), 1, 132300)
@@ -67,7 +67,7 @@ def main():
         start, stop, offset, sample = web[1]["clips"][0]
         assert (start, stop, offset) == (1000, 20000, 5000)
         assert abs(sample - float(mono.samples[1003, 0])) < 1e-6
-        assert web[2]["instrument"] == "808" and web[2]["notes"] == [[0, 22050, 36, 96], [132300, 154350, 43, 110]], web[2]
+        assert web[2]["instrument"] == "808 Slide" and web[2]["notes"] == [[0, 22050, 36, 96], [132300, 154350, 43, 110]], web[2]
         assert web[2]["clips"] == [[0, 22050], [132300, 198450]], web[2]["clips"]
         tracks = load_project(second)
         assert [t.name for t in tracks] == ["Beat", "Stimme", "Bass 1", "Chop", "Aus dem Web"]
@@ -80,7 +80,7 @@ def main():
         assert [(n.start, n.pitch) for n in tracks[3].notes] == [(3*88200+500+44100, 64)], tracks[3].notes
         assert [(c.offset, c.end) for c in tracks[3].clips] == [(3*88200+500, 4*88200+500)]
         assert [(c.offset, c.end) for c in tracks[2].clips] == [(0, 22050), (132300, 198450)]
-        assert tracks[3].instrument == "Pluck"
+        assert tracks[3].instrument == "Bläser"
     print("Austausch Desktop ⇄ Web: OK")
 
 

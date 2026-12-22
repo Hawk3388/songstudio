@@ -95,7 +95,8 @@ class PianoRoll(tk.Frame):
 
         def choice(caption, values, width, changed):
             label(controls,caption,9,SOFT).pack(side="left",padx=(0,7))
-            w = ttk.Combobox(controls,values=values,state="readonly",width=width,font=("Segoe UI",10))
+            w = ttk.Combobox(controls,values=values,state="readonly",width=width,height=len(values),
+                             font=("Segoe UI",10))
             w.pack(side="left",padx=(0,20))
             w.bind("<<ComboboxSelected>>",lambda _:changed(w.get()))
             return w
@@ -268,6 +269,8 @@ class PianoRoll(tk.Frame):
                 # A sampled sound is heard whole, up to two seconds.
                 played = len(self.track.sample.samples) * 2**((self.track.sample.root-pitch)/12)
                 length = max(round(.1*RATE), min(2*RATE, round(played)))
+            elif self.track.instrument in ("Riser","808 Slide"):
+                length = 2*RATE if self.track.instrument=="Riser" else RATE  # time to climb
             note = Note(0,length,pitch,self.velocity)
             data = synthesize(self.track.voice,(note,),self.track.timbre)
             if data.shape[1]==1:

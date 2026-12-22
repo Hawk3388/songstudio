@@ -46,7 +46,13 @@
         return [wrap, s];
       };
       let wrap;
-      [wrap, this.sound] = select("Klang", M.SOUNDS.concat([M.CUSTOM, LOAD_SOUND]), v => this.app.setSound(this.row, v));
+      [wrap, this.sound] = select("Klang", [], v => this.app.setSound(this.row, v));
+      for (const [title, sounds] of [["Bass", M.LOW_SOUNDS], ["Melodie", M.MELODIES], ["Drums & Effekte", M.DRUMS], ["Eigene", [M.CUSTOM, LOAD_SOUND]]]) {
+        const group = U.el("optgroup");
+        group.label = title;
+        for (const s of sounds) group.appendChild(new Option(s, s));
+        this.sound.appendChild(group);
+      }
       this.tools = U.el("div", "segmented roll-tools");
       this.toolButtons = {};
       for (const [tool, label, tip] of [["draw", "Zeichnen", "Klick ins Raster setzt Noten"], ["select", "Auswählen", "Ziehen im Raster markiert mit einem Rahmen"]]) {
@@ -114,7 +120,7 @@
       this.row = row;
       const t = this.track();
       this.selection.clear();
-      this.sound.value = t.instrument;
+      this.showSound(t.instrument);
       this.tempo.value = t.bpm;
       this.title.textContent = t.name;
       this.node.hidden = false;
@@ -139,11 +145,21 @@
       this.row = -1;
     }
 
+    /** A sound of an older project that is no longer on offer gets its own entry. */
+    showSound(sound) {
+      if (this.oldSound) { this.oldSound.remove(); this.oldSound = null; }
+      if (M.OLD_SOUNDS.includes(sound)) {
+        this.oldSound = new Option(sound, sound);
+        this.sound.prepend(this.oldSound);
+      }
+      this.sound.value = sound;
+    }
+
     refresh() {
       if (this.row < 0) return;
       const t = this.track();
       if (!t || !t.instrument) { this.app.closeRoll(); return; }
-      this.sound.value = t.instrument;
+      this.showSound(t.instrument);
       if (document.activeElement !== this.tempo) this.tempo.value = t.bpm;
       this.title.textContent = t.name;
       const current = new Set(t.notes);
@@ -302,7 +318,8 @@
       const t = this.track();
       try {
         const ctx = this.app.engine.context();
-        let seconds = .45;
+        // Risers and slides need time to climb.
+        let seconds = { "Riser": 2, "808 Slide": 1 }[t.instrument] || .45;
         const asset = t.instrument === M.CUSTOM && this.app.assets.get(t.sample.asset);
         // A sampled sound is heard whole, up to two seconds.
         if (asset) seconds = Math.min(2, Math.max(.1, asset.length / M.RATE * Math.pow(2, (t.sample.root - pitch) / 12)));

@@ -308,9 +308,11 @@
         v => { this.tracks[row] = Object.assign({}, this.tracks[row], { gain: v }); this.engine.updateGains(this.tracks); this.board.draw(); },
         v => this.setTrack(row, { gain: v }, "Lautstärke geändert.", true)));
       if (t.instrument) {
-        box.appendChild(U.el("div", "section", M.BASSES.includes(t.instrument) ? "BASS" : t.instrument === M.CUSTOM ? "EIGENER KLANG" : "MELODIE"));
+        box.appendChild(U.el("div", "section", M.BASSES.includes(t.instrument) ? "BASS" : M.DRUMS.includes(t.instrument) ? "DRUMS & EFFEKTE" : t.instrument === M.CUSTOM ? "EIGENER KLANG" : "MELODIE"));
         const sounds = U.el("div", "sounds");
-        for (const s of M.BASSES.includes(t.instrument) ? M.BASSES : M.MELODIES.concat(t.sample ? [M.CUSTOM] : [])) {
+        const offer = M.BASSES.includes(t.instrument) ? M.LOW_SOUNDS : M.DRUMS.includes(t.instrument) ? M.DRUMS : M.MELODIES.concat(t.sample ? [M.CUSTOM] : []);
+        // An older project may still play a sound that is no longer on offer.
+        for (const s of M.OLD_SOUNDS.includes(t.instrument) ? [t.instrument].concat(offer) : offer) {
           const b = U.el("button", s === t.instrument ? "on" : "", s);
           b.type = "button";
           b.addEventListener("click", () => this.setSound(row, s));
@@ -501,6 +503,7 @@
       track.heading("Noten schreiben");
       track.add({ label: "Bass", icon: "keys", command: () => this.addNoteTrack("Bass") });
       track.add({ label: "Melodie", icon: "keys", command: () => this.addNoteTrack("Melodie") });
+      track.add({ label: "Drums", icon: "keys", command: () => this.addNoteTrack("Drums") });
       track.add({ label: "Eigener Klang …", icon: "keys", command: () => this.loadSample(null) });
       const lane = new U.Dropdown();
       lane.add({ label: "Umbenennen …", command: () => this.rename(this.selected) })
@@ -511,6 +514,7 @@
       const notes = new U.Dropdown();
       notes.add({ label: "Bass", icon: "keys", command: () => this.addNoteTrack("Bass") });
       notes.add({ label: "Melodie", icon: "keys", command: () => this.addNoteTrack("Melodie") });
+      notes.add({ label: "Drums", icon: "keys", command: () => this.addNoteTrack("Drums") });
       notes.add({ label: "Eigener Klang …", icon: "keys", command: () => this.loadSample(null) });
       this.menus = { file, edit, track, lane, notes };
     }
@@ -691,7 +695,7 @@
       if (!this.editable()) return;
       const bpm = (this.tracks.find(t => t.instrument) || { bpm: 120 }).bpm;
       const track = M.makeTrack({ name: this.freeName(kind), role: "Keyboard", channels: 2,
-        instrument: kind === "Bass" ? "Bass" : "E-Piano", bpm });
+        instrument: { Bass: "Bass", Drums: "Kick" }[kind] || "E-Piano", bpm });
       const row = this.tracks.length;
       this.change(this.tracks.concat([track]), row, { rows: [row], status: `${kind}-Spur hinzugefügt.` });
       this.openRoll(row);

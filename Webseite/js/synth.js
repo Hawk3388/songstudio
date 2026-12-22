@@ -1,6 +1,6 @@
 "use strict";
 // Klänge für Notenspuren. Die Synthesizer folgen Studioquelle/synth.py, die Aufnahmeklänge
-// der Desktop-App (E-Piano, Wurli, Gitarre, E-Bass, Pick-Bass) werden hier nachgebildet.
+// der Desktop-App (E-Piano, Gitarre und in älteren Projekten Wurli, E-Bass, Pick-Bass) werden hier nachgebildet.
 (function (root) {
   const M = root.SW.model;
   const RATE = M.RATE;
@@ -15,11 +15,16 @@
   const opened = (bright, vel) => Math.pow(2, (bright - 55) / 20 + (vel - 96) / 42);
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+  // Drums ring out in full however short the tile is. Seconds at the default decay.
+  const DRUMS = { "Kick": .42, "Clap": .45, "Hi-Hat": .12, "Hi-Hat offen": .5, "Crash": 2.6 };
+  const drumBuffers = new Map();
+
   /** Release in seconds for each sound, scaled by "Ausklang" (0 to 100, default 40). */
   function release(sound, timbre) {
     // Same curve as Studioquelle/instrumente.synthesize for an imported sound.
     if (sound === M.CUSTOM) return .045 + 1.35 * Math.pow(timbre[1] / 100, 2);
-    const base = { "Bass": .06, "808": .12, "E-Bass": .08, "Pick-Bass": .07, "E-Piano": .35, "Wurli": .25,
+    if (DRUMS[sound]) return DRUMS[sound] * Math.pow(2, (timbre[1] - 40) / 40);
+    const base = { "808 Slide": .1, "Bläser": .16, "Riser": .05, "Bass": .06, "808": .12, "E-Bass": .08, "Pick-Bass": .07, "E-Piano": .35, "Wurli": .25,
       "Gitarre": .3, "Pluck": .25, "Fläche": .9 }[sound] || .2;
     return base * Math.pow(2, (timbre[1] - 40) / 22);
   }
@@ -196,6 +201,173 @@
     tick(ctx, out, when, 500, 4200, .0035, .07 * Math.sqrt(opened(timbre[0], vel)));
   }
 
+  /** One attack. In the middle of the tile the same tone glides up an octave. */
+  function slide808(ctx, out, hz, when, end, vel, timbre, rel) {
+    const hold = end - when, from = when + .42 * hold;
+    const o = osc(ctx, "sine", hz);
+    o.frequency.setValueAtTime(hz + Math.min(95, hz * 1.8), when);
+    o.frequency.setTargetAtTime(hz, when, .021);
+    o.frequency.setValueAtTime(hz, from);
+    o.frequency.exponentialRampToValueAtTime(2 * hz, from + Math.min(.22, .36 * hold));
+    const level = ctx.createGain();
+    const stop = envelope(level.gain, when, end, .235 * vel / 96, .0015, 1.3, 0, rel);
+    const drive = (1.2 + .048 * timbre[0]) * Math.pow(vel / 96, .8) * Math.min(1, Math.sqrt(330 / hz));
+    const pre = ctx.createGain();
+    pre.gain.value = .5;
+    o.connect(pre).connect(shaper(ctx, drive)).connect(level).connect(out);
+    o.start(when); o.stop(stop);
+  }
+
+  /** Three players scoop into the note, open up and add vibrato to longer tones. */
+  function brass(ctx, out, hz, when, end, vel, timbre, rel) {
+    const n = clamp(Math.floor(19000 / hz), 2, 128) + 1;
+    const real = new Float32Array(n), imag = new Float32Array(n);
+    let power = 0;
+    for (let k = 1; k < n; k++) {
+      const f = k * hz, bump = (centre, width) => Math.exp(-Math.pow((f - centre) / width, 2));
+      imag[k] = (1 + 1.6 * bump(620, 330) + 1.3 * bump(1500, 480) + .7 * bump(2900, 700)) / k;
+      if (k === 1 || f < 4500) power += imag[k] * imag[k];
+    }
+    const wave = ctx.createPeriodicWave(real, imag, { disableNormalization: true });
+    const top = clamp(Math.pow(hz / 261.6, .4) * opened(timbre[0], vel) * 5200, hz * 1.1, 18000);
+    const f = ctx.createBiquadFilter();
+    f.type = "lowpass"; f.Q.value = .8;
+    f.frequency.setValueAtTime(Math.max(350, hz), when);
+    f.frequency.setTargetAtTime(top, when, .035);
+    const vca = ctx.createGain();
+    const stop = envelope(vca.gain, when, end, .21 * Math.pow(261.6 / hz, .1) * vel / 96 / Math.sqrt(power), .03, .25, .8, rel);
+    f.connect(vca).connect(out);
+    const lfo = osc(ctx, "sine", 5.3), depth = ctx.createGain();
+    depth.gain.setValueAtTime(0, when);
+    depth.gain.setTargetAtTime(10, when + .35, .2);
+    lfo.connect(depth);
+    lfo.start(when); lfo.stop(stop);
+    for (const [cents, p, g] of [[0, 0, 1], [-6, -.75, .75], [7, .75, .75]]) {
+      const o = osc(ctx, wave, hz), level = ctx.createGain();
+      o.detune.setValueAtTime(cents - 120, when);
+      o.detune.setTargetAtTime(cents, when, .026);
+      depth.connect(o.detune);
+      level.gain.value = g;
+      o.connect(level).connect(pan(ctx, p)).connect(f);
+      o.start(when); o.stop(stop);
+    }
+  }
+
+  /** Noise and a tone climb until the tile ends, whatever its length. */
+  function riser(ctx, out, hz, when, end, vel, timbre, rel) {
+    const hold = end - when, tone = opened(timbre[0], vel), stop = end + rel * 2;
+    const swell = (level, power) => {
+      const g = ctx.createGain(), curve = new Float32Array(65);
+      for (let i = 0; i < 65; i++) curve[i] = level * Math.pow(i / 64, power);
+      g.gain.setValueCurveAtTime(curve, when, hold * .999);
+      g.gain.setTargetAtTime(0, end, rel / 4);
+      g.connect(out);
+      return g;
+    };
+    const src = ctx.createBufferSource();
+    src.buffer = drumBuffer("air", 60, 96, 55, 1);
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = "bandpass"; f.Q.value = .8;
+    f.frequency.setValueAtTime(450, when);
+    f.frequency.exponentialRampToValueAtTime(7500, end);
+    src.connect(f).connect(swell(.16 * vel / 96, 1.6));
+    src.start(when); src.stop(stop);
+    const lead = swell(.06 * Math.min(1.6, tone) * vel / 96, 2.5);
+    for (const [cents, p] of [[-8, -.6], [8, .6]]) {
+      const o = osc(ctx, "sawtooth", hz / 2, cents);
+      o.frequency.setValueAtTime(hz / 2, when);
+      o.frequency.exponentialRampToValueAtTime(hz * 2, end);
+      o.connect(pan(ctx, p)).connect(lead);
+      o.start(when); o.stop(stop);
+    }
+  }
+
+  /** Second-order filter in place, "low" or "high". */
+  function filtered(data, kind, hz) {
+    const w = 2 * Math.PI * Math.min(hz, 20000) / RATE, c = Math.cos(w), a = Math.sin(w) / Math.SQRT2;
+    const edge = kind === "low" ? (1 - c) / 2 : (1 + c) / 2;
+    const b0 = edge / (1 + a), b1 = (kind === "low" ? 2 : -2) * b0, a1 = -2 * c / (1 + a), a2 = (1 - a) / (1 + a);
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < data.length; i++) {
+      const x = data[i], y = b0 * x + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1; x1 = x; y2 = y1; y1 = y;
+      data[i] = y;
+    }
+    return data;
+  }
+
+  /** A whole drum hit, computed once like drum() in Studioquelle/synth.py. */
+  function drumBuffer(sound, pitch, vel, bright, ring) {
+    const key = [sound, pitch, vel, bright, ring].join();
+    if (drumBuffers.has(key)) return drumBuffers.get(key);
+    const length = Math.round((DRUMS[sound] || 4) * ring * RATE);
+    const pitched = Math.pow(2, (pitch - 60) / 12), tone = opened(bright, vel);
+    const white = seed => {
+      const data = new Float32Array(length);
+      let s = seed * 7919 + 1;
+      for (let i = 0; i < length; i++) {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        data[i] = (s / 2147483648 - 1) * 1.732;
+      }
+      return data;
+    };
+    const air = (seed, low, high) => {
+      high = Math.min(high * Math.sqrt(pitched * tone), 18500);
+      return filtered(filtered(white(seed), "high", Math.min(low * Math.sqrt(pitched), .6 * high)), "low", high);
+    };
+    const each = f => { const d = new Float32Array(length); for (let i = 0; i < length; i++) d[i] = f(i / RATE, i); return d; };
+    let channels;
+    if (sound === "air") {
+      channels = [white(61), white(62)];
+    } else if (sound === "Kick") {
+      const click = air(29, 1500, 7000);
+      channels = [each((t, i) => {
+        const phase = 2 * Math.PI * pitched * (52 * t - 150 * .028 * Math.expm1(-t / .028));
+        return .62 * Math.tanh(1.8 * Math.sin(phase) * Math.exp(-t / (.13 * ring))) + .3 * Math.sqrt(tone) * click[i] * Math.exp(-t / .003);
+      })];
+    } else if (sound === "Clap") {
+      const middle = air(31, 800, 5500);
+      channels = [32, 33].map(seed => {
+        const side = air(seed, 900, 8000);
+        return each((t, i) => {
+          let level = t >= .031 ? .8 * Math.exp(-(t - .031) / (.085 * ring)) : 0;
+          for (const start of [0, .011, .022]) if (t >= start) level += Math.exp(-(t - start) / .007);
+          return .42 * ((middle[i] + .55 * side[i]) * level + .25 * Math.sin(2 * Math.PI * 195 * pitched * t) * Math.exp(-t / .05));
+        });
+      });
+    } else if (sound === "Crash") {
+      channels = [37, 38].map(seed => { const n = air(seed, 2500, 14000); return each((t, i) => .2 * n[i] * Math.exp(-t / (.6 * ring))); });
+    } else {
+      const n = white(43), high = Math.min(15500 * Math.sqrt(tone * pitched), 18500);
+      const metal = each((t, i) => {
+        let sum = 0;
+        for (const f of [3170, 4210, 5410, 6350, 7890, 8730]) sum += Math.sign(Math.sin(2 * Math.PI * f * Math.sqrt(pitched) * t));
+        return sum / 6 + .7 * n[i];
+      });
+      filtered(filtered(metal, "high", Math.min(7000 * Math.sqrt(pitched), .6 * high)), "low", high);
+      const decay = (sound === "Hi-Hat" ? .022 : .12) * ring;
+      channels = [each((t, i) => .32 * metal[i] * Math.exp(-t / decay))];
+    }
+    if (sound !== "air") {
+      const fade = Math.min(length, Math.round(.01 * RATE));
+      for (const d of channels) for (let i = 0; i < fade; i++) d[length - 1 - i] *= i / fade;
+    }
+    const buffer = new AudioBuffer({ numberOfChannels: channels.length, length, sampleRate: RATE });
+    channels.forEach((d, c) => buffer.copyToChannel(d, c));
+    drumBuffers.set(key, buffer);
+    if (drumBuffers.size > 160) drumBuffers.delete(drumBuffers.keys().next().value);
+    return buffer;
+  }
+
+  function drum(ctx, out, sound, pitch, when, vel, timbre) {
+    const src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = drumBuffer(sound, pitch, vel, timbre[0], Math.pow(2, (timbre[1] - 40) / 40));
+    g.gain.value = vel / 96;
+    src.connect(g).connect(out);
+    src.start(when);
+  }
+
   /** FM electric piano. The modulator decays faster than the tone, as on a struck tine. */
   function epiano(ctx, out, hz, when, end, vel, timbre, rel, wurli) {
     const tone = opened(timbre[0], vel);
@@ -279,6 +451,7 @@
 
   const VOICES = {
     "Pluck": pluck, "Fläche": pad, "Bass": bass, "808": sub808,
+    "808 Slide": slide808, "Bläser": brass, "Riser": riser,
     "E-Piano": (c, o, h, w, e, v, t, r) => epiano(c, o, h, w, e, v, t, r, false),
     "Wurli": (c, o, h, w, e, v, t, r) => epiano(c, o, h, w, e, v, t, r, true),
     "Gitarre": (c, o, h, w, e, v, t, r) => string(c, o, h, w, e, v, t, r, "Gitarre"),
@@ -324,6 +497,7 @@
       sampled(ctx, out, sample, pitch, when, when + Math.max(.02, seconds), vel, timbre, release(sound, timbre));
       return;
     }
+    if (DRUMS[sound]) { drum(ctx, out, sound, pitch, when, vel, timbre); return; }
     const render = VOICES[sound] || VOICES["E-Piano"];
     render(ctx, out, hzOf(pitch), when, when + Math.max(.02, seconds), vel, timbre, release(sound, timbre));
   }

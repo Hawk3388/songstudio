@@ -209,7 +209,7 @@
     const manifestEntry = entries.get("projekt.json");
     if (!manifestEntry) throw new Error("In der Datei fehlt projekt.json. Ist es ein Songstudio-Projekt?");
     const manifest = JSON.parse(new TextDecoder().decode(await unzip(bytes, manifestEntry)));
-    if (![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(manifest.version)) throw new Error("Diese Projektversion wird nicht unterstützt.");
+    if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(manifest.version)) throw new Error("Diese Projektversion wird nicht unterstützt.");
     const assets = new Map(), byFile = new Map(), tracks = [];
     async function member(file) {
       if (!byFile.has(file)) {
@@ -296,7 +296,8 @@
       const asset = assets.get(id);
       files.push({ name: member, data: encodeWav(asset.channels, RATE, "float") });
     }
-    const version = sounds.size ? 9 : entries.some(e => e.blocks) ? 8 : tracks.some(t => t.instrument) ? 7 : 5;
+    // The horns, drums and slides are unknown to desktop 0.6.1 and older.
+    const version = tracks.some(t => M.NEW_SOUNDS.includes(t.instrument)) ? 10 : sounds.size ? 9 : entries.some(e => e.blocks) ? 8 : tracks.some(t => t.instrument) ? 7 : 5;
     files.push({ name: "projekt.json", data: new TextEncoder().encode(JSON.stringify({ version, tracks: entries })) });
     return writeZip(files);
   }

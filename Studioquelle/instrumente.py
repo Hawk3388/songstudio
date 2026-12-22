@@ -12,11 +12,19 @@ import synth
 from pegel import RATE
 
 
-BASSES = ("Bass", "808", "E-Bass", "Pick-Bass")
-SOUNDS = BASSES + ("E-Piano", "Wurli", "Gitarre", "Pluck", "Fläche")
+# The sounds on offer. A track plays one of them.
+LOW_SOUNDS = ("808", "808 Slide", "Bass")
+MELODIES = ("E-Piano", "Gitarre", "Pluck", "Fläche", "Bläser")
+DRUMS = ("Kick", "Clap", "Hi-Hat", "Hi-Hat offen", "Crash", "Riser")
+SOUNDS = LOW_SOUNDS + MELODIES + DRUMS
+# No longer on offer, but older projects keep playing them unchanged.
+OLD_SOUNDS = ("E-Bass", "Pick-Bass", "Wurli")
+BASSES = LOW_SOUNDS + ("E-Bass", "Pick-Bass")
+# Older versions cannot open a project with these.
+NEW_SOUNDS = ("808 Slide", "Bläser") + DRUMS
 # An imported snippet played at any pitch. The track keeps the audio as a Sample.
 CUSTOM = "Eigener Klang"
-INSTRUMENTS = SOUNDS + (CUSTOM,)
+INSTRUMENTS = SOUNDS + OLD_SOUNDS + (CUSTOM,)
 SAMPLE_SECONDS = 20
 DEFAULT_TIMBRE = (55, 40, 22)
 LOW, HIGH = 24, 96
@@ -227,7 +235,7 @@ def _voice(sound, pitch, frames, velocity, brightness, release):
     if isinstance(sound, Sample):
         body, attack = _sampled(sound,pitch,frames,brightness)
     elif sound in synth.SOUNDS:
-        body, attack = synth.voice(sound,pitch,frames,velocity,brightness)
+        body, attack = synth.voice(sound,pitch,frames,velocity,brightness,release)
     elif sound in sampler.MODELS:
         body, attack = _recorded(sound,pitch,frames,velocity,brightness)
     else:
@@ -236,6 +244,8 @@ def _voice(sound, pitch, frames, velocity, brightness, release):
     onset = min(frames,round(attack*RATE))
     body[:onset] *= (.5-.5*np.cos(np.linspace(0,np.pi,onset)))[:,None]
     tail = release or min(max(1,frames//2),round(.018*RATE))
+    if sound in synth.DRUMS:
+        tail = min(frames,round(.004*RATE))  # it decays by itself
     decay = np.linspace(0,1,tail)
     body[-tail:] *= ((1-decay)**2 * np.exp(-2.2*decay))[:,None]
     result = body.astype(np.float32)
@@ -271,13 +281,21 @@ def room_impulse(large):
     return ir
 
 
+def release_frames(sound, sustain):
+    """How long a voice sounds after its note, for "Ausklang" from 0 to 100."""
+    if sound in synth.DRUMS:
+        return round(RATE*synth.DRUMS[sound]*2**((sustain-40)/40))
+    scale = {"Bass":.25, "808":.85, "808 Slide":.6, "E-Bass":.32, "Pick-Bass":.30, "Pluck":.85,
+             "Fläche":2.1, "Bläser":.55, "Riser":.3}.get(sound,1)
+    return round(RATE*scale*(.045+1.35*(sustain/100)**2))
+
+
 def synthesize(sound, score, timbre=DEFAULT_TIMBRE):
     brightness, sustain, room = timbre
     length = max(n.end for n in score)
     if length > RATE*60*30:
         raise ValueError("Bitte die zusammenhängende Notenfolge in kürzere Abschnitte teilen.")
-    scale = {"Bass":.25, "808":.85, "E-Bass":.32, "Pick-Bass":.30, "Pluck":.85, "Fläche":2.1}.get(sound,1)
-    release = round(RATE*scale*(.045+1.35*(sustain/100)**2))
+    release = release_frames(sound,sustain)
     voices = [tone(sound,n.pitch,n.end-n.start+release,n.velocity,brightness,release) for n in score]
     dry = np.zeros((length+release,voices[0].shape[1]), np.float32)
     for n, samples in zip(score,voices):
