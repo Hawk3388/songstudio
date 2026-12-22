@@ -117,8 +117,10 @@
     y(pitch) { return RULER + (this.top - pitch) * ROW; }
     pitch(y) { return this.top - Math.floor((y - RULER) / ROW); }
 
-    open(row) {
+    open(row, frame = null, clicked = false) {
       this.row = row;
+      // The second click of a double click must not set a note.
+      this.quietUntil = clicked ? performance.now() + 400 : 0;
       const t = this.track();
       const curves = new Set(t.notes.map(n => JSON.stringify(n[4] || [])));
       this.curve = curves.size === 1 ? JSON.parse(Array.from(curves)[0]) : [];
@@ -129,9 +131,12 @@
       this.node.hidden = false;
       this.resize();
       if (t.notes.length) {
-        const pitches = t.notes.map(n => n[2]);
+        const near = frame == null ? null : t.notes.reduce((a, b) => (Math.abs(b[0] - frame) < Math.abs(a[0] - frame) ? b : a));
+        const first = near ? Math.floor(frame / this.beat() / 4) * 4 : 0;
+        const around = near ? t.notes.filter(n => n === near || (n[0] >= first * this.beat() && n[0] < (first + 8) * this.beat())) : t.notes;
+        const pitches = around.map(n => n[2]);
         this.top = Math.min(M.HIGH, Math.max(...pitches) + 4);
-        this.start = Math.max(0, Math.floor(t.notes[0][0] / this.beat() / 4) * 4);
+        this.start = near ? first : Math.max(0, Math.floor(t.notes[0][0] / this.beat() / 4) * 4);
       } else {
         this.top = t.instrument === M.CUSTOM ? t.sample.root + 16 : M.BASSES.includes(t.instrument) ? 52 : 76;
         this.start = Math.max(0, Math.floor(this.app.cursor / this.beat() / 4) * 4);
@@ -293,11 +298,17 @@
       c.fillStyle = B.C.EDGE;
       c.fillRect(0, RULER - 1, w, 1);
       c.fillRect(KEY - 1, 0, 1, h);
+      const from = this.x(this.app.startPoint());
+      if (this.app.engine.mode && from >= KEY && from <= w) {
+        // The start point stays visible: Stop returns to it and Play starts there again.
+        c.fillStyle = B.C.ACCENT;
+        for (let y = RULER; y < h; y += 7) c.fillRect(Math.round(from), y, 1, 3);
+        c.beginPath(); c.moveTo(from - 6, RULER - 12); c.lineTo(from + 7, RULER - 12); c.lineTo(from + .5, RULER - 2); c.closePath(); c.fill();
+      }
       const head = this.x(this.app.playhead());
       if (head >= KEY && head <= w) {
         c.fillStyle = this.app.engine.mode ? "#f6f8fc" : B.C.ACCENT;
         c.fillRect(Math.round(head), RULER, 1, h - RULER);
-        c.fillStyle = B.C.ACCENT;
         c.beginPath(); c.moveTo(head - 5, RULER - 9); c.lineTo(head + 6, RULER - 9); c.lineTo(head + .5, RULER - 2); c.closePath(); c.fill();
       }
     }
@@ -371,16 +382,15 @@
 
     down(e) {
       if (e.button === 2) { this.eraseStart(e); return; }
-      if (e.button !== 0) return;
+      if (e.button !== 0 || performance.now() < this.quietUntil) return;
       this.canvas.focus();
       const { x, y } = this.point(e);
       this.canvas.setPointerCapture(e.pointerId);
       if (y < RULER) {
-        this.app.stopPlayback();
         const at = this.snap(this.frame(Math.max(KEY, x)));
         this.app.setCursor(at);
         this.pasteAtHead = true;
-        this.drag = { kind: "ruler", anchor: at };
+        this.drag = { kind: "ruler", anchor: at, resume: this.app.engine.mode === "play" };
         return;
       }
       const pitch = this.pitch(y);
@@ -532,6 +542,7 @@
         this.commit(notes, selection, d.kind === "move" ? "Verschoben." : "Länge geändert.");
       } else if (d.kind === "ruler") {
         this.app.updateRangeLabel();
+        if (d.resume && this.app.engine.mode === "play") this.app.playFromStart();
       } else if (d.kind === "band") {
         const count = this.selection.size;
         this.say(count ? `${count} ${count === 1 ? "Note" : "Noten"} markiert · Eine davon ziehen oder Pfeiltasten verschiebt alle · Ränder ziehen ändert die Länge · Entf löscht` :

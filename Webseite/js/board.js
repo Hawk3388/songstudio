@@ -272,7 +272,7 @@
     drawNotes(t, y, bottom, color) {
       if (t.mute) color = "#858d96";
       this.text("Noten einzeichnen  ›", LEFT + 12, y + 11, color, 9, "bold");
-      this.text("Doppelklick öffnet die Piano-Roll", LEFT + 15, (y + HEADER + bottom) / 2, C.SOFT, 10);
+      this.text("Klick öffnet die Piano-Roll", LEFT + 15, (y + HEADER + bottom) / 2, C.SOFT, 10);
     }
 
     drawClipNotes(t, clip, y, bottom, a, b, color, pitches) {
@@ -407,12 +407,24 @@
 
     drawCursor(height) {
       const app = this.app;
+      if (app.engine.mode) {
+        // The start point stays visible: Stop returns to it and Play starts there again.
+        const start = this.x(app.startPoint()), c = this.ctx;
+        if (start >= LEFT && start <= this.width()) {
+          c.save();
+          c.setLineDash([3, 4]);
+          this.line(start, RULER, start, height, C.ACCENT);
+          c.restore();
+          c.fillStyle = C.ACCENT;
+          c.beginPath(); c.moveTo(start - 6, RULER - 12); c.lineTo(start + 7, RULER - 12); c.lineTo(start + .5, RULER - 2); c.closePath(); c.fill();
+        }
+      }
       const frame = app.playhead();
       const x = this.x(frame);
       if (x < LEFT || x > this.width()) return;
       this.line(x, RULER, x, height, app.engine.mode ? "#f6f8fc" : C.ACCENT);
       const c = this.ctx;
-      c.fillStyle = C.ACCENT;
+      c.fillStyle = app.engine.mode ? "#f6f8fc" : C.ACCENT;
       c.beginPath();
       c.moveTo(x - 5, RULER - 9);
       c.lineTo(x + 6, RULER - 9);
@@ -456,6 +468,9 @@
         const k = t.clips.findIndex(c => c.offset <= frame && frame < M.clipEnd(c));
         if (k >= 0) return { kind: "clipTitle", row, clip: k };
       }
+      // Notes open with one click. Empty places next to them set the start point.
+      const frame = this.frame(x);
+      if (t.instrument && (!t.clips.length || t.clips.some(c => c.offset <= frame && frame < M.clipEnd(c)))) return { kind: "notes", row };
       return { kind: "lane", row };
     }
 
@@ -471,16 +486,15 @@
         app.toggleFlag(hit.row, hit.kind);
         return;
       }
-      app.stopPlayback();
       if (hit.kind === "noteStrip") {
         app.select(hit.row);
-        app.openRoll(hit.row);
+        app.openRoll(hit.row, null, true);
         return;
       }
       if (hit.kind === "ruler") {
         const at = this.snapFrame(frame);
         app.setCursor(at);
-        this.drag = { kind: "range", anchor: at, rows: app.selectedRows().length ? app.selectedRows() : app.tracks.map((_, i) => i), ruler: true };
+        this.drag = { kind: "range", anchor: at, rows: app.selectedRows().length ? app.selectedRows() : app.tracks.map((_, i) => i), ruler: true, resume: app.engine.mode === "play" };
         return;
       }
       if (hit.kind === "empty") {
@@ -494,6 +508,7 @@
         app.selected = hit.row; app.rows = [hit.row]; app.selectedClip = null;
         const end = M.trackEnd(t);
         app.region = end ? [M.trackStart(t), end] : null;
+        if (end) app.cursor = app.region[0];
         this.drag = { kind: "track", row: hit.row, x, original: t, moved: false, before: app.tracks };
         app.inspector();
         this.draw();
@@ -503,11 +518,17 @@
         const t = app.tracks[hit.row], clip = t.clips[hit.clip];
         app.selected = hit.row; app.rows = [hit.row];
         app.region = [clip.offset, M.clipEnd(clip)];
+        app.cursor = clip.offset;
         app.selectedClip = [hit.row, hit.clip];
         this.drag = { kind: "clip", row: hit.row, clip: hit.clip, x, original: t, offset: clip.offset, moved: false, before: app.tracks };
         app.inspector();
         this.draw();
-        if (t.instrument) app.info("Notenclip markiert · Ziehen verschiebt ihn · Doppelklick öffnet die Piano-Roll.");
+        if (t.instrument) app.info("Notenclip markiert · Ziehen verschiebt ihn · Klick auf die Noten öffnet die Piano-Roll.");
+        return;
+      }
+      if (hit.kind === "notes" && !e.shiftKey) {
+        // A plain click opens the notes on release. Dragging marks a range as on any track.
+        this.drag = { kind: "range", anchor: this.snapFrame(frame), startRow: hit.row, tap: { x, y, row: hit.row, frame } };
         return;
       }
       // Lane: set the playhead, shift extends, dragging marks a range.
@@ -532,10 +553,16 @@
       if (!this.drag) {
         const hit = this.hit(x, y);
         this.canvas.style.cursor = hit.kind === "clipTitle" || hit.kind === "header" || hit.kind === "name" ? "grab" :
-          hit.kind === "noteStrip" || hit.kind === "mute" || hit.kind === "solo" ? "pointer" : hit.kind === "lane" || hit.kind === "ruler" ? "text" : "";
+          ["noteStrip", "notes", "mute", "solo", "ruler"].includes(hit.kind) ? "pointer" : hit.kind === "lane" ? "text" : "";
         return;
       }
       const d = this.drag;
+      if (d.tap) {
+        if (Math.max(Math.abs(x - d.tap.x), Math.abs(y - d.tap.y)) < 4) return;
+        d.tap = null;
+        app.selected = d.startRow; app.selectedClip = null;
+        app.inspector();
+      }
       if (d.kind === "range") {
         const at = this.snapFrame(this.frame(Math.max(LEFT, x)));
         if (Math.abs(at - d.anchor) * app.scale < 3 && !d.started) return;
@@ -591,12 +618,26 @@
       else if (x < LEFT + 10 && app.viewStart > 0) app.viewStart = Math.max(0, app.viewStart - 30 / app.scale);
     }
 
-    up() {
+    up(e) {
+      const cancelled = e && e.type === "pointercancel";
       const d = this.drag;
       this.drag = null;
       this.snapLine = null;
       if (!d) return;
       const app = this.app;
+      if (d.tap) {
+        // The start point moves along only while nothing plays.
+        if (!cancelled) {
+          if (app.engine.mode !== "play") app.setCursor(d.tap.frame);
+          app.region = app.engine.mode === "play" ? app.playRegion || null : null;
+          app.openRoll(d.tap.row, d.tap.frame, true);
+        }
+        return;
+      }
+      if (d.resume && app.engine.mode === "play") app.playFromStart();
+      else if (d.kind === "range" && !d.started && app.engine.mode === "play") {
+        app.info("Startpunkt gesetzt · Die Wiedergabe läuft weiter · Ein Klick oben in die Zeitleiste springt direkt dorthin.");
+      }
       if ((d.kind === "clip" || d.kind === "track") && d.moved) {
         const current = app.tracks;
         app.tracks = d.before;
@@ -615,11 +656,11 @@
       const { x, y } = this.point(e);
       const hit = this.hit(x, y);
       if (hit.kind === "name") { app.rename(hit.row); return; }
-      if (hit.kind === "clipTitle" && app.tracks[hit.row].instrument) { app.openRoll(hit.row); return; }
-      if (hit.kind !== "lane") return;
-      const t = app.tracks[hit.row];
-      if (t.instrument) { app.openRoll(hit.row); return; }
       const frame = this.frame(x);
+      if (hit.kind === "clipTitle" && app.tracks[hit.row].instrument) { app.openRoll(hit.row, frame); return; }
+      if (hit.kind !== "lane" && hit.kind !== "notes") return;
+      const t = app.tracks[hit.row];
+      if (t.instrument) { app.openRoll(hit.row, frame); return; }
       const k = t.clips.findIndex(c => c.offset <= frame && frame < M.clipEnd(c));
       if (k >= 0) {
         const clip = t.clips[k];
@@ -638,7 +679,6 @@
       const { x, y } = this.point(e);
       const hit = this.hit(x, y);
       const frame = this.frame(x);
-      app.stopPlayback();
       if (hit.kind === "empty" || hit.kind === "ruler") {
         app.menus.track.popup(e.clientX, e.clientY);
         return;

@@ -75,6 +75,9 @@
       return this.cursor;
     }
 
+    /** Where the next playback starts. */
+    startPoint() { return this.region && this.region[1] > this.region[0] ? this.region[0] : this.cursor; }
+
     editable() { return !this.busy && this.engine.mode !== "record"; }
 
     selectedRows() {
@@ -235,7 +238,7 @@
           this.info("Wiedergabe beendet.");
         } else {
           const pos = this.playhead();
-          if (this.roll.row < 0 && pos > this.viewStart + this.board.span() * .98 && pos < this.viewStart + this.board.span() * 1.5) {
+          if (this.roll.row < 0 && !this.board.drag && pos > this.viewStart + this.board.span() * .98 && pos < this.viewStart + this.board.span() * 1.5) {
             this.viewStart = pos - this.board.span() * .05;
           }
           this.updateTimer();
@@ -799,14 +802,15 @@
       this.change(tracks, Math.min(row, tracks.length - 1), { status: `„${t.name}“ entfernt · Strg+Z holt die Spur zurück.` });
     }
 
-    openRoll(row) {
+    /** Show the notes, from a frame on. A running song keeps playing. */
+    openRoll(row, frame = null, clicked = false) {
       const t = this.tracks[row];
       if (!t || !t.instrument) return;
       this.selected = row;
       this.rows = [row];
       $("board").style.visibility = "hidden";
       $("hscroll").style.visibility = "hidden";
-      this.roll.open(row);
+      this.roll.open(row, frame, clicked);
       this.inspector();
     }
 
@@ -821,7 +825,6 @@
     // ---------- Editing ----------
     selectAll() {
       if (!this.tracks.length || !this.editable()) return;
-      this.stopPlayback();
       this.rows = this.tracks.map((_, i) => i);
       if (this.selected < 0) this.selected = 0;
       this.region = this.duration() ? [0, this.duration()] : null;
@@ -842,7 +845,6 @@
         return;
       }
       if (action === "split" && !rows.length) { this.info("Wähle zuerst eine Spur."); return; }
-      this.stopPlayback();
       let [lo, hi] = this.region || [this.cursor, this.cursor];
       let tracks = this.tracks.slice();
       let region = this.region;
@@ -956,12 +958,13 @@
       let from = this.region && this.region[1] > this.region[0] ? this.region[0] : this.cursor;
       if (from >= end) { from = 0; this.cursor = 0; }
       const loop = this.loop ? this.loopRange() : null;
+      this.playRegion = this.region && this.region[1] > this.region[0] ? this.region : null;
+      this.playFrom = from;
       this.playPending = true;
       if (this.tracks.some(t => t.instrument)) this.info("Noten werden vorbereitet …");
       try {
         const started = await this.engine.play({ tracks: this.tracks, assets: this.assets, from, end: loop ? loop[1] : (this.region && this.region[1] > this.region[0] ? this.region[1] : end), loop });
         if (started) {
-          this.playFrom = from;
           this.info(this.loop ? "Loop läuft · L schaltet ihn aus." : "Wiedergabe läuft.");
         }
       } catch (error) {
@@ -975,8 +978,15 @@
       const pos = this.engine.position();
       const end = this.duration();
       if (pos == null || pos >= end) { this.stopPlayback(); return; }
-      const loop = this.loop ? this.loopRange() : null;
-      this.engine.play({ tracks: this.tracks, assets: this.assets, from: loop && (pos < loop[0] || pos >= loop[1]) ? loop[0] : pos, end, loop });
+      // What plays keeps its range, wherever the start point was set in the meantime.
+      const region = this.playRegion, loop = !this.loop ? null : region || (this.playFrom < end ? [this.playFrom, end] : [0, end]);
+      this.engine.swap({ tracks: this.tracks, assets: this.assets, end: region ? region[1] : end, loop }).catch(error => this.fail(error));
+    }
+
+    /** Continue at the start point, for a click into the time ruler. */
+    playFromStart() {
+      this.stopPlayback();
+      this.play();
     }
 
     stopPlayback() {
@@ -993,7 +1003,10 @@
       if (this.engine.mode === "record") return;
       this.loop = !this.loop;
       this.updateTransport();
-      if (this.engine.mode === "play") this.restartPlayback();
+      if (this.engine.mode === "play") {
+        this.playRegion = this.loop ? (this.region && this.region[1] > this.region[0] ? this.region : this.playRegion) : null;
+        this.restartPlayback();
+      }
       this.info(this.loop ? "Loop an · Die Auswahl oder der Abschnitt ab dem Abspielkopf wiederholt sich." : "Loop aus.");
     }
 

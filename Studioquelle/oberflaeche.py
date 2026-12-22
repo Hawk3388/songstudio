@@ -88,6 +88,26 @@ def style(root):
         root.option_add("*Menu.font",("Segoe UI",10))
 
 
+def work_area(widget, x, y):
+    """Left, top, right and bottom of the monitor at a point, without the taskbar.
+
+    Monitors left of or above the main one have negative coordinates. Tk only knows the main one.
+    """
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        class Info(ctypes.Structure):
+            _fields_ = [("size",wintypes.DWORD),("monitor",wintypes.RECT),("work",wintypes.RECT),("flags",wintypes.DWORD)]
+        user = ctypes.WinDLL("user32")
+        user.MonitorFromPoint.argtypes, user.MonitorFromPoint.restype = (wintypes.POINT,wintypes.DWORD), wintypes.HMONITOR
+        user.GetMonitorInfoW.argtypes = (wintypes.HMONITOR,ctypes.POINTER(Info))
+        info = Info(size=ctypes.sizeof(Info))
+        nearest = 2
+        if user.GetMonitorInfoW(user.MonitorFromPoint(wintypes.POINT(int(x),int(y)),nearest),ctypes.byref(info)):
+            return info.work.left, info.work.top, info.work.right, info.work.bottom
+    return 0, 0, widget.winfo_screenwidth(), widget.winfo_screenheight()
+
+
 class Dropdown(tk.Menu):
     """Use Tk's command/shortcut model and draw the same menu on every platform."""
     def __init__(self, anchor, prepare=None):
@@ -147,8 +167,9 @@ class Dropdown(tk.Menu):
                 w.bind("<Button-1>", lambda _, n=i: self.choose(n))
         win.update_idletasks()
         width, height = win.winfo_reqwidth(), win.winfo_reqheight()
-        x = max(0, min(x, win.winfo_screenwidth()-width-6))
-        y = max(0, min(y, win.winfo_screenheight()-height-8))
+        left, top, right, bottom = work_area(win, x, y)
+        x = max(left, min(x, right-width-6))
+        y = max(top, min(y, bottom-height-8))
         win.geometry(f"+{x}+{y}")
         win.bind("<ButtonPress>", self.outside)
         win.bind("<Escape>", lambda _: self.dismiss())
@@ -263,7 +284,8 @@ class Window(tk.Toplevel):
         top = self.parent.winfo_toplevel()
         x = top.winfo_rootx() + (top.winfo_width() - self.winfo_reqwidth()) // 2
         y = top.winfo_rooty() + (top.winfo_height() - self.winfo_reqheight()) // 2
-        self.geometry(f"+{max(0,x)}+{max(0,y)}")
+        left, upper, *_ = work_area(self, top.winfo_rootx()+top.winfo_width()//2, top.winfo_rooty()+top.winfo_height()//2)
+        self.geometry(f"+{max(left,x)}+{max(upper,y)}")
         self.deiconify()
         # A message can open above another dialog. Hand the input back afterwards.
         self.previous = str(self.tk.call("grab", "current", self._w) or "")

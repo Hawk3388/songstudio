@@ -2,6 +2,7 @@
 import gc
 import sys
 import tempfile
+import time
 import tkinter as tk
 import unittest
 from pathlib import Path
@@ -419,7 +420,7 @@ class ArrangementTests(unittest.TestCase):
         app.release(SimpleNamespace(x=40,y=app.row_tops[1]+20,state=0))
         app.range_edit("copy")
         self.assertEqual(app.note_copy,lane.notes)
-        # A click inside the notes sets the playhead and stays in the overview.
+        # A click beside the notes sets the playhead and stays in the overview.
         for x,y in ((app.x_at(4*RATE),app.row_tops[1]+60),):
             app.press(SimpleNamespace(x=x,y=y,state=0))
             app.release(SimpleNamespace(x=x,y=y,state=0))
@@ -463,6 +464,102 @@ class ArrangementTests(unittest.TestCase):
         self.assertIsNotNone(app.roll)
         app.roll.leave()
         self.assertIsNone(app.roll)
+
+    def drain(self):
+        app = self.studio
+        while app.rendering:
+            app.executor.submit(lambda:None).result(timeout=10)
+            while not app.results.empty():
+                callback, result = app.results.get()
+                callback(result)
+
+    def test_clicks_while_playing_never_interrupt_the_song(self):
+        from instrumente import Note
+        app = self.studio
+        lane = Track.instrument_track("Bass 1","Bass").with_notes([Note(0,RATE,40),Note(RATE,2*RATE,43)])
+        app.reset_project((app.tracks[0],lane),None)
+        self.root.update_idletasks()
+        self.drain()
+        self.addCleanup(lambda:app.roll and app.roll.leave())
+        def click(x, y, dx=0):
+            for step, at in ((app.press,x),(app.move,x+dx),(app.release,x+dx)):
+                step(SimpleNamespace(x=at,y=y-app.board.canvasy(0),state=0))
+        with (patch("transport.audio_rate",return_value=(RATE,2)), patch("transport.sd.OutputStream") as stream,
+              patch("pianoroll.sd.play"), patch("pianoroll.sd.stop")):
+            app.seek(RATE)
+            app.play()
+            app.transport.position = 3*RATE
+            # A click into a recording or beside the notes only sets the next start point.
+            for row, at in ((0,2),(1,5)):
+                click(app.x_at(at*RATE),app.row_tops[row]+50)
+                self.assertAlmostEqual(app.start_point()/RATE,at,delta=.05)
+            app.mark_cursor()
+            self.assertGreater(len(app.board.find_withtag("cursor")),3)
+            # Marking a clip or a range does not stop either.
+            click(app.x_at(RATE),app.row_tops[1]+9)
+            self.assertEqual(app.region,(0,2*RATE))
+            click(app.x_at(RATE),app.row_tops[1]+50,40)
+            self.assertIsNone(app.roll)
+            self.assertAlmostEqual(app.region[0]/RATE,1,delta=.05)
+            click(app.x_at(4*RATE),app.row_tops[0]+50)
+            # One click opens the notes. The second click of a double click sets no note.
+            click(app.x_at(RATE//2),app.row_tops[1]+50)
+            roll = app.roll
+            self.assertIsNotNone(roll)
+            press = SimpleNamespace(x=300,y=150,state=0)
+            roll.press(press)
+            roll.release(press)
+            self.assertEqual(len(roll.notes),2)
+            # The guard ends by itself once the view is drawn.
+            limit = time.monotonic()+5
+            while roll.quiet_until > time.monotonic() and time.monotonic() < limit:
+                self.root.update()
+            press.y = roll.y(47)+5
+            roll.press(press)
+            roll.release(press)
+            self.assertEqual(len(roll.notes),3)
+            self.drain()
+            self.assertFalse(roll.chase)
+            app.undo()
+            self.drain()
+            roll.sync()
+            self.assertEqual(len(roll.notes),2)
+            roll.leave()
+            self.assertEqual((app.transport.mode,app.transport.position,stream.call_count),("play",3*RATE,1))
+            self.assertAlmostEqual(app.start_point()/RATE,4,delta=.05)
+            # The ruler jumps there and plays on.
+            app.press(SimpleNamespace(x=app.x_at(2*RATE),y=10,state=0))
+            self.assertEqual(app.transport.mode,"play")
+            self.assertAlmostEqual(app.transport.location()/RATE,2,delta=.05)
+            # A loop turned on now runs over the range that was marked while playing.
+            click(app.x_at(3*RATE),app.row_tops[0]+50,60)
+            region = app.region
+            app.toggle_loop()
+            self.assertEqual((app.transport.loop_start,len(app.transport.audio)),region)
+            app.toggle_loop()
+            app.stop()
+        # Without playback the notes open with the start point where the click was.
+        app.region = None
+        click(app.x_at(RATE//2),app.row_tops[1]+50)
+        self.assertAlmostEqual(app.cursor/RATE,.5,delta=.05)
+        app.roll.leave()
+
+    def test_menus_and_dialogs_stay_on_the_monitor_of_the_window(self):
+        import oberflaeche
+        app = self.studio
+        with patch.object(oberflaeche,"work_area",return_value=(-2560,0,0,1400)) as area:
+            app.edit_menu.tk_popup(-1500,300)
+            self.root.update()
+            self.assertEqual(area.call_args.args[1:],(-1500,300))
+            self.assertTrue(-1510 <= app.edit_menu.popup.winfo_rootx() <= -1490)
+            app.edit_menu.dismiss()
+            app.edit_menu.tk_popup(-5,300)
+            self.root.update()
+            menu = app.edit_menu.popup
+            self.assertLessEqual(menu.winfo_rootx()+menu.winfo_width(),0)
+            app.edit_menu.dismiss()
+        left,top,right,bottom = oberflaeche.work_area(self.root,10,10)
+        self.assertTrue(left <= 10 < right and top <= 10 < bottom)
 
     def test_shortcuts_work_with_caps_lock(self):
         app = self.studio

@@ -31,7 +31,7 @@ class Arrangement:
         self.copied = None
         self.view_start = 0
         self.view_span = None
-        self.play_end = None
+        self.play_end = self.play_range = self.tap = None
         self.drag = None
         self.clip_edges = ()
         self.row_tops = (RULER,)
@@ -85,12 +85,10 @@ class Arrangement:
             menu = self.track_menu
         elif x < LEFT:
             menu = self.lane_menu
-            self.stop(reveal=False)
             self.selected, self.rows, self.region = i,(i,),None
             self.inspector()
             self.draw()
         elif not (i in self.selected_rows() and self.region and self.region[0] <= self.frame_at(x) < self.region[1]):
-            self.stop(reveal=False)
             self.selected, self.rows = i,(i,)
             self.cursor, self.region = self.selection_frame(x),None
             self.inspector()
@@ -102,7 +100,6 @@ class Arrangement:
 
     def select_all(self):
         if self.tracks and self.editable():
-            self.stop()
             self.rows = tuple(range(len(self.tracks)))
             self.region = (0, self.duration()) if self.duration() else None
             self.cursor = 0
@@ -118,7 +115,6 @@ class Arrangement:
         if action not in ("paste", "split") and (not self.region or not rows):
             self.info("Klicke auf einen Clipnamen oder ziehe in der Spur, um etwas zu markieren.")
             return
-        self.stop()
         lo, hi = self.region or (self.cursor, self.cursor)
         tracks = list(self.tracks)
         region = self.region
@@ -176,7 +172,6 @@ class Arrangement:
     def nudge(self, direction, extend):
         if not self.editable() or not self.tracks:
             return "break"
-        self.stop()
         step = max(1, round(1/self.geometry()[1]))
         if extend:
             lo,hi = self.region or (self.cursor,self.cursor)
@@ -325,7 +320,7 @@ class Arrangement:
         c.create_text(LEFT+12,y+11,text="Noten einzeichnen  ›",anchor="w",fill=color,
                       font=("Segoe UI",9,"bold"),tags="clip_detail")
         c.create_text(LEFT+15,(y+HEADER_BOTTOM+bottom)/2,anchor="w",fill=SOFT,font=("Segoe UI",10),
-                      text="Doppelklick öffnet die Piano-Roll")
+                      text="Klick öffnet die Piano-Roll")
 
     def draw_clip_notes(self, clip, y, bottom, a, b, color, pitches):
         c = self.board
@@ -467,7 +462,7 @@ class Arrangement:
         if not self.editable():
             return
         self.board.focus_set()
-        self.drag = None
+        self.drag = self.tap = None
         i = self.row_at(event.y)
         frame = self.frame_at(event.x)
         if i < 0:
@@ -488,7 +483,7 @@ class Arrangement:
         t = self.tracks[i]
         dy = self.board.canvasy(event.y)-self.row_tops[i]
         if t.instrument and not t.clips and event.x >= LEFT and dy < HEADER_BOTTOM and not event.state & 1:
-            self.open_roll(i)
+            self.open_roll(i,clicked=True)
             return
         if event.x < LEFT:
             if event.state & 1 and old >= 0:
@@ -508,7 +503,6 @@ class Arrangement:
                     else:
                         self.edit(solo=not t.solo)
                     return
-            self.stop(reveal=False)
             clips = [clip for row in self.rows for clip in self.tracks[row].clips]
             self.region = None
             if clips:
@@ -517,7 +511,6 @@ class Arrangement:
                 if len(self.rows) == 1:
                     self.drag = ("lane", i, event.x, self.geometry()[1])
         else:
-            self.stop(reveal=False)
             j,clip = self.clip_at(i, frame)
             if clip and CLIP_INSET <= dy < HEADER_BOTTOM and not event.state & 1:
                 self.rows = (i,)
@@ -525,7 +518,11 @@ class Arrangement:
                 self.cursor = clip.offset
                 self.drag = ("clip", i, j, frame)
                 if t.instrument:
-                    self.info("Notenclip markiert · Ziehen verschiebt ihn · Doppelklick öffnet die Piano-Roll.")
+                    self.info("Notenclip markiert · Ziehen verschiebt ihn · Klick auf die Noten öffnet die Piano-Roll.")
+            elif self.opens_roll(i, frame) and not event.state & 1:
+                # A plain click opens the notes on release. Dragging marks a range as on any track.
+                self.drag = ("range", i, self.selection_frame(event.x), self.span())
+                self.tap = (event.x, event.y, frame)
             else:
                 frame = self.selection_frame(event.x)
                 anchor = frame
@@ -546,8 +543,13 @@ class Arrangement:
         else:
             self.range_overlay()
             self.mark_cursor()
-        if self.drag and self.drag[0]=="range":
+        if self.drag and self.drag[0]=="range" and not self.tap:
             self.snap_guide(event.x)
+
+    def opens_roll(self, row, frame):
+        """Notes open with one click. Empty places next to them set the start point."""
+        t = self.tracks[row]
+        return bool(t.instrument) and (not t.clips or self.clip_at(row,frame)[1] is not None)
 
     def update_range(self, row1, row2, start, end):
         self.rows = tuple(range(min(row1,row2), max(row1,row2)+1))
@@ -557,6 +559,10 @@ class Arrangement:
     def move(self, event):
         if not self.drag:
             return
+        if self.tap:
+            if max(abs(event.x-self.tap[0]),abs(event.y-self.tap[1])) < 4:
+                return
+            self.tap = None
         kind, i, anchor, initial = self.drag
         if kind == "lane":
             target = max(0, self.cursor + round((event.x-anchor)/initial))
@@ -588,10 +594,16 @@ class Arrangement:
         if not self.drag:
             return
         kind, i, anchor, initial = self.drag
+        if self.tap:
+            frame, self.tap = self.tap[2], None
+            self.open_roll(i,frame,True)
+            return
         if kind == "range":
             self.move(event)
             old_span = self.span()
             self.drag = None
+            if self.transport.mode == "play" and not self.region:
+                self.info("Startpunkt gesetzt · Die Wiedergabe läuft weiter · Ein Klick oben in die Zeitleiste springt direkt dorthin.")
             if self.span() != old_span:
                 self.draw()
         else:
@@ -631,7 +643,6 @@ class Arrangement:
             return
         _,clip = self.clip_at(i,self.frame_at(event.x))
         if clip:
-            self.stop(reveal=False)
             self.selected, self.rows = i,(i,)
             self.region = (clip.offset,clip.end)
             self.cursor = clip.offset
@@ -640,14 +651,14 @@ class Arrangement:
 
     def pointer(self, event):
         i = self.row_at(event.y)
-        cursor = ""
+        cursor = "hand2" if i < 0 and event.x >= LEFT else ""
         if 0 <= i < len(self.tracks) and event.x >= LEFT:
             title = CLIP_INSET <= self.board.canvasy(event.y)-self.row_tops[i] < HEADER_BOTTOM
             if self.tracks[i].instrument and not self.tracks[i].clips:
-                cursor = "hand2" if title else "xterm"
+                cursor = "hand2"
             else:
                 _,clip = self.clip_at(i,self.frame_at(event.x))
-                cursor = "fleur" if clip and title else "xterm"
+                cursor = "fleur" if clip and title else "hand2" if clip and self.tracks[i].instrument else "xterm"
         if (cursor=="xterm" or i<0 and event.x>=LEFT) and not self.transport.mode:
             self.snap_guide(event.x)
         else:

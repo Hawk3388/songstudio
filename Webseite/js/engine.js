@@ -167,18 +167,51 @@ registerProcessor("songstudio-recorder", SongstudioRecorder);`;
       const parts = await this.parts(tracks, assets);
       if (token !== this.token) return false;
       this.mode = this.record ? "record" : "play";
+      this.segments = [];
+      this.begin(parts, tracks, ctx.currentTime + .06, from, end, loop, 0);
+      return true;
+    }
+
+    /** Exchange the tracks of the running playback without a gap: the new mix takes over in place. */
+    async swap({ tracks, assets, end, loop }) {
+      const token = this.token, turn = this.turn = (this.turn || 0) + 1;
+      const parts = await this.parts(tracks, assets);
+      // Stopped, started again or changed once more while notes were rendered.
+      if (token !== this.token || turn !== this.turn || this.mode !== "play") return;
+      const fade = .008;
+      let when = this.ctx.currentTime + .05, running = this.segments[0];
+      if (when < running.when) when = running.when;
+      this.segments = this.segments.filter(s => s.when <= when);
+      running = this.segments[this.segments.length - 1];
+      let from = Math.min(running.to, running.from + (when - running.when) * RATE);
+      if (loop && (from < loop[0] || from >= loop[1])) from = loop[0];
+      const gains = Array.from(this.gains.values());
+      for (const g of gains) {
+        g.gain.cancelScheduledValues(when);
+        g.gain.setValueAtTime(g.gain.value, when);
+        g.gain.linearRampToValueAtTime(0, when + fade);
+      }
+      for (const src of this.sources) { try { src.stop(when + fade); } catch (e) { /* already stopped */ } }
+      setTimeout(() => gains.forEach(g => g.disconnect()), 400);
+      this.begin(parts, tracks, when, Math.round(from), end, loop, fade);
+    }
+
+    begin(parts, tracks, when, from, end, loop, fade) {
+      clearInterval(this.timer);
       this.gains = new Map();
       for (const { track } of parts) {
-        const g = ctx.createGain();
-        g.gain.value = this.gainOf(track, tracks);
+        const g = this.ctx.createGain(), level = this.gainOf(track, tracks);
+        g.gain.value = level;
+        if (fade) {
+          g.gain.setValueAtTime(0, when);
+          g.gain.linearRampToValueAtTime(level, when + fade);
+        }
         g.connect(this.master);
         this.gains.set(track.id, g);
       }
       this.scheduled = parts;
       this.loop = loop || null;
       this.end = loop ? loop[1] : end;
-      const when = ctx.currentTime + .06;
-      this.segments = [];
       this.schedule(when, from, this.end);
       if (this.loop) {
         this.timer = setInterval(() => {
@@ -187,7 +220,6 @@ registerProcessor("songstudio-recorder", SongstudioRecorder);`;
           if (this.ctx.currentTime > finish - .6) this.schedule(finish, this.loop[0], this.loop[1]);
         }, 120);
       }
-      return true;
     }
 
     schedule(when, from, to) {

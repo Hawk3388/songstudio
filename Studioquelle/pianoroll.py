@@ -1,8 +1,9 @@
 """Piano-Roll mit gemeinsamem Transport und editierbaren Instrumentenspuren."""
 from dataclasses import replace
 import math
+import time
 import tkinter as tk
-from tkinter import ttk
+from tkinter import font, ttk
 
 import numpy as np
 import sounddevice as sd
@@ -26,7 +27,7 @@ HINT_SELECT = "Rahmen ziehen markiert   ·   Markierte Noten ziehen oder mit Pfe
 
 
 class PianoRoll(tk.Frame):
-    def __init__(self, studio, index):
+    def __init__(self, studio, index, frame=None, clicked=False):
         super().__init__(studio.root, bg=BG)
         self.app, self.index = studio, index
         self.selection = set()
@@ -41,7 +42,11 @@ class PianoRoll(tk.Frame):
         curves = {n.curve for n in studio.tracks[index].notes}
         self.curve = curves.pop() if len(curves)==1 else ()
         self.top = None
-        self.start = max(0, int(studio.cursor/self.beat)//4*4)
+        # Opened at a place, the view stays there. Otherwise it follows a running song.
+        self.focus, self.chase = frame, frame is None
+        if frame is None:
+            frame = studio.transport.location() if studio.transport.mode=="play" else studio.cursor
+        self.start = max(0, int(frame/self.beat)//4*4)
         self.preview_device = None
         self.previewing = False
         self.ghosts = ()
@@ -52,6 +57,14 @@ class PianoRoll(tk.Frame):
         self.build()
         self.sync()
         self.canvas.focus_set()
+        # The second click of a double click must not set a note. The time counts from
+        # the finished drawing, because a slow computer handles that click only then.
+        self.quiet_until = float("inf") if clicked else 0
+        if clicked:
+            studio.root.after_idle(lambda: studio.root.after(1,self.wake))
+
+    def wake(self):
+        self.quiet_until = time.monotonic()+.4
 
     @property
     def track(self):
@@ -65,12 +78,26 @@ class PianoRoll(tk.Frame):
         icon = self.app.art.icon
         bar = tk.Frame(self,bg=BG,padx=14,pady=10)
         bar.pack(fill="x")
-        button(bar,"‹  Alle Spuren",self.leave,FIELD,INK).pack(side="left")
-        rule(bar,True).pack(side="left",fill="y",padx=14,pady=5)
-        tk.Label(bar,bg=BG,bd=0,image=icon("keys","accent")).pack(side="left")
-        self.title = label(bar,"",13,INK,True)
-        self.title.pack(side="left",padx=(8,12))
-        rule(bar,True).pack(side="left",fill="y",padx=(2,14),pady=5)
+        # The transport sits where it is in the overview. The name fills the space before it.
+        self.lead = tk.Frame(bar,bg=BG,width=254,height=34)
+        self.lead.pack_propagate(False)
+        self.lead.pack(side="left",fill="y")
+        self.back = button(self.lead,"‹  Alle Spuren",self.leave,FIELD,INK)
+        self.back.pack(side="left")
+        tk.Label(self.lead,bg=BG,bd=0,image=icon("keys","accent")).pack(side="left",padx=(12,6))
+        self.title = label(self.lead,"",11,INK,True)
+        self.title.pack(side="left")
+        bar.bind("<Configure>",self.align)
+        button(bar,"",lambda:self.seek(0),BG,INK,icon("back")).pack(side="left",padx=1)
+        self.play = button(bar,"",self.play_song,ACCENT,BG,icon("play","dark"))
+        self.play.pack(side="left",padx=4)
+        self.loop = button(bar,"Loop",self.toggle_loop,BG,LIGHT)
+        self.loop.config(width=7,padding=(4,6))
+        self.loop.pack(side="left",padx=(4,0))
+        self.timer = label(bar,"00:00.000",14,ACCENT)
+        self.timer.config(font=("Cascadia Mono",14))
+        self.timer.pack(side="left",padx=(8,6))
+        rule(bar,True).pack(side="left",fill="y",padx=10,pady=5)
         self.tool_buttons = {}
         for tool, text in (("draw","Zeichnen"),("select","Auswählen")):
             w = button(bar,text,lambda t=tool:self.set_tool(t),FIELD,INK)
@@ -85,15 +112,6 @@ class PianoRoll(tk.Frame):
         for w,name in ((self.redo_btn,"redo"),(self.undo_btn,"undo")):
             w.configure(image=(icon(name),"disabled",icon(name,"disabled")))
             w.pack(side="right",padx=2)
-        rule(bar,True).pack(side="right",fill="y",padx=12,pady=5)
-        self.timer = label(bar,"00:00.000",11,ACCENT,True)
-        self.timer.config(font=("Cascadia Mono",11),width=10)
-        self.timer.pack(side="right",padx=8)
-        self.loop = button(bar,"Loop",self.toggle_loop,FIELD,INK)
-        self.loop.pack(side="right",padx=(0,8))
-        self.play = button(bar,"",self.play_song,ACCENT,BG,icon("play","dark"))
-        self.play.pack(side="right",padx=6)
-        button(bar,"",lambda:self.seek(0),BG,LIGHT,icon("back")).pack(side="right")
         controls = tk.Frame(self,bg=SUB,padx=16,pady=9)
         controls.pack(fill="x")
 
@@ -165,6 +183,22 @@ class PianoRoll(tk.Frame):
             c.bind(event,fn)
         for key,dx,dy in (("Left",-1,0),("Right",1,0),("Up",0,1),("Down",0,-1)):
             c.bind("<"+key+">",lambda e,x=dx,y=dy:self.nudge(x,y*(12 if e.state & 1 else 1)))
+
+    def align(self, _=None):
+        """Put the transport under the one of the overview, so the hand finds it in both views."""
+        place = self.app.back_btn.winfo_rootx()-self.winfo_rootx()-15
+        if self.app.back_btn.winfo_ismapped() and place > self.back.winfo_reqwidth()+60:
+            self.lead.config(width=place)
+        self.show_name()
+
+    def show_name(self):
+        text, face = self.track.name, font.Font(font=self.title["font"])
+        room = int(self.lead["width"])-self.back.winfo_reqwidth()-44
+        while text and face.measure(text) > room:
+            text = text[:-2].rstrip()+"…" if text.endswith("…") else text[:-1].rstrip()+"…"
+            if text == "…":
+                break
+        self.title.config(text=text)
 
     def make_slider(self, index, caption):
         frame = tk.Frame(self.panel,bg=PAPER)
@@ -251,7 +285,7 @@ class PianoRoll(tk.Frame):
         self.notes = t.notes
         self.ghosts = tuple(n for i,lane in enumerate(self.app.tracks)
                             if lane.instrument and i != self.index and not lane.mute for n in lane.notes)
-        self.title.config(text=t.name if len(t.name)<21 else t.name[:18]+"…")
+        self.show_name()
         self.sound.set(t.instrument)
         self.tempo.delete(0,"end")
         self.tempo.insert(0,str(t.bpm))
@@ -284,14 +318,13 @@ class PianoRoll(tk.Frame):
         if not self.app.editable():
             return
         self.set_tempo()
-        self.app.stop()
         self.silence()
         self.app.roll = None
         self.destroy()
         self.app.region = None
         self.app.refresh()
         self.app.board.focus_set()
-        self.app.info("Noten übernommen · Klicke in die Notenspur, um sie wieder zu öffnen.")
+        self.app.info("Noten übernommen · Klicke auf die Noten, um sie wieder zu öffnen.")
 
     def save(self, as_new=False):
         self.set_tempo()
@@ -426,7 +459,8 @@ class PianoRoll(tk.Frame):
 
     def resize(self, _):
         if self.top is None:
-            self.top = self.centre_pitch()+self.rows()//2
+            near = min(self.notes,key=lambda n:abs(n.start-self.focus)) if self.notes and self.focus is not None else None
+            self.top = (near.pitch if near else self.centre_pitch())+self.rows()//2
         self.draw()
 
     def rows(self):
@@ -452,13 +486,23 @@ class PianoRoll(tk.Frame):
         else:
             self.start += int(amount)*(self.span()*.8 if unit=="pages" else 1)
         self.start = max(0,min(self.start,self.extent()-self.span()))
+        self.keep_view()
         self.draw()
+
+    def keep_view(self):
+        """After scrolling, the view follows a running song only if it is still in sight."""
+        self.chase = self.head_visible()
+
+    def head_visible(self):
+        app = self.app
+        return KEY <= self.x(app.transport.location() if app.transport.mode=="play" else app.cursor) < self.canvas.winfo_width()
 
     def zoom(self, factor, x=None):
         at = (x-KEY) if x is not None and x>KEY else 0
         beat = self.start+at/self.beat_px
         self.beat_px = min(260,max(30,round(self.beat_px*factor)))
         self.start = max(0,beat-at/self.beat_px)
+        self.keep_view()
         self.draw()
 
     def wheel(self, e):
@@ -492,6 +536,7 @@ class PianoRoll(tk.Frame):
                      self.x(n.start)<=e.x<max(self.x(n.end),self.x(n.start)+3)),None)
 
     def seek(self, frame):
+        self.chase = True
         self.app.seek(frame)
         self.canvas.focus_set()
         self.draw()
@@ -500,6 +545,7 @@ class PianoRoll(tk.Frame):
         self.set_tempo()
         self.silence()
         self.canvas.focus_set()
+        self.chase = True
         if not self.app.duration():
             self.hint.config(text="Setze zuerst eine Note ins Raster oder lade eine Audiospur.")
             return
@@ -536,6 +582,8 @@ class PianoRoll(tk.Frame):
             return
         self.canvas.focus_set()
         self.drag = None
+        if time.monotonic() < self.quiet_until:
+            return
         if e.y<RULER:
             if e.x<KEY:
                 self.start = 0
@@ -551,6 +599,8 @@ class PianoRoll(tk.Frame):
         if e.x<KEY:
             self.hear(pitch)
             return
+        # Whoever edits here wants to stay here, even when the song plays on.
+        self.chase = False
         n = self.hit(e)
         if n is None and (e.state & 5 or self.tool=="select"):
             # A frame in the empty grid marks notes. With Ctrl it adds to the marking.
@@ -884,7 +934,7 @@ class PianoRoll(tk.Frame):
                          style=self.play.cget("style") if app.loop else self.app.loop_style)
         c = self.canvas
         x = self.x(frame)
-        if playing and follow and not KEY<=x<c.winfo_width():
+        if playing and follow and self.chase and not self.drag and not KEY<=x<c.winfo_width():
             self.start = max(0,int(frame/self.beat))
             self.draw()
             return
@@ -898,6 +948,12 @@ class PianoRoll(tk.Frame):
                     c.create_rectangle(1,y,KEY-1,y+ROW-1,fill=ACCENT,outline="",tags="head")
                     c.create_text(KEY-13,y+ROW/2,text=name(n.pitch),anchor="e",
                                   font=("Segoe UI",9,"bold"),fill=BG,tags="head")
+            # The start point stays visible: Stop returns to it and Play starts there again.
+            start = self.x(app.start_point())
+            if KEY<=start<c.winfo_width():
+                c.create_line(start,0,start,c.winfo_height(),fill=ACCENT,dash=(3,4),tags="head")
+                c.create_polygon(start-6,1,start+6,1,start,11,fill=ACCENT,tags="head")
         if KEY<=x<c.winfo_width():
-            c.create_line(x,0,x,c.winfo_height(),fill=ACCENT,width=1,tags="head")
-            c.create_polygon(x-6,1,x+6,1,x,9,fill=ACCENT,tags="head")
+            color = INK if playing else ACCENT
+            c.create_line(x,0,x,c.winfo_height(),fill=color,width=1,tags="head")
+            c.create_polygon(x-6,1,x+6,1,x,9,fill=color,tags="head")

@@ -207,7 +207,7 @@ class Studio(Arrangement):
         self.edit_commands(self.edit_menu)
         button(bar,"  Exportieren",self.export_dialog,ACCENT,BG,icon("export","dark")).pack(side="right",padx=(10,0))
         rule(bar,True).pack(side="left",fill="y",padx=10,pady=5)
-        self.tool(bar,"back",lambda:self.jump(0),"Zum Anfang   ·   Pos1",BG)
+        self.back_btn=self.tool(bar,"back",lambda:self.jump(0),"Zum Anfang   ·   Pos1",BG)
         self.play_btn=button(bar,"",self.play,ACCENT,BG,icon("play","dark"))
         self.play_btn.pack(side="left",padx=4)
         self.record_btn=button(bar,"  Aufnehmen",self.record,"#482934","#ffb5b4",icon("record","accent"))
@@ -423,15 +423,19 @@ class Studio(Arrangement):
         tracks[self.selected] = t.with_notes(t.notes,sample=replace(t.sample,root=root))
         self.change(tracks)
 
-    def open_roll(self, row, frame=None):
+    def open_roll(self, row, frame=None, clicked=False):
+        """Show the notes from a frame on. A running song keeps playing and keeps its start point.
+
+        clicked: a single click opened it, so a second one belongs to a double click.
+        """
         if not self.editable() or self.roll is not None:
             return
-        self.stop()
-        self.selected, self.rows, self.region = row,(row,),None
+        playing = self.transport.mode == "play"
+        self.selected, self.rows, self.region = row,(row,),self.play_range if playing else None
         self.drag = None
-        if frame is not None:
+        if frame is not None and not playing:
             self.cursor = max(0,frame)
-        self.roll = PianoRoll(self,row)
+        self.roll = PianoRoll(self,row,frame,clicked)
 
     def add_empty_track(self, channels):
         if not self.editable():
@@ -521,13 +525,11 @@ class Studio(Arrangement):
 
     def undo(self):
         if self.editable() and self.undo_stack:
-            self.stop()
             self.redo_stack.append(self.snapshot())
             self.install(*self.undo_stack.pop())
 
     def redo(self):
         if self.editable() and self.redo_stack:
-            self.stop()
             self.undo_stack.append(self.snapshot())
             self.install(*self.redo_stack.pop())
 
@@ -617,7 +619,7 @@ class Studio(Arrangement):
 
     def playback_buffers(self):
         self.transport.smooth_loop = any(t.instrument for t in self.tracks)
-        if not self.region and (self.roll or self.transport.smooth_loop):
+        if not self.play_range and (self.roll or self.transport.smooth_loop):
             self.play_end = None
             if self.loop:
                 bpm = next((t.bpm for t in self.tracks if t.instrument),120)
@@ -817,7 +819,11 @@ class Studio(Arrangement):
         self.loop = not self.loop
         self.loop_button.configure(text="Loop an" if self.loop else "Loop",
                                    style=self.play_btn.cget("style") if self.loop else self.loop_style)
-        if self.transport.mode=="play":
+        if self.transport.mode=="play" and self.loop and self.region and self.region != self.play_range:
+            # Marked while playing: the loop runs over the new range.
+            self.stop(reveal=False)
+            self.play()
+        elif self.transport.mode=="play":
             self.transport.loop_start = round(self.transport.record_start*self.transport.rate/RATE) if self.loop else None
             if self.roll or any(t.instrument for t in self.tracks):
                 self.transport.set_audio(*self.playback_buffers())
@@ -843,6 +849,7 @@ class Studio(Arrangement):
             if not len(self.listen_mix):
                 self.info("Eine Spur hinzufügen oder die Melodievorlage zum Mithören einschalten.")
                 return
+            self.play_range = self.region
             self.play_end = self.region[1] if self.region else None
             start_frame = self.cursor
             if self.region:
@@ -1047,6 +1054,10 @@ class Studio(Arrangement):
         self.range_overlay()
         self.mark_cursor()
 
+    def start_point(self):
+        """Where the next playback starts."""
+        return self.region[0] if self.region else self.cursor
+
     def mark_cursor(self):
         if self.roll:
             self.roll.position()
@@ -1055,13 +1066,21 @@ class Studio(Arrangement):
         frame = self.transport.location() if self.transport.mode else self.cursor
         self.timer.config(text=timestamp(frame).zfill(9))
         x = self.x_at(frame)
+        running = bool(self.transport.mode)
+        bottom = max(self.board.winfo_height(),self.row_tops[-1])
         if self.transport.mode=="record" and self.record_row is not None:
             self.draw_recording(self.record_row,frame)
-        if not self.tracks or x < LEFT or x > self.board.winfo_width():
+        if not self.tracks:
             return
-        self.board.create_line(x, 23, x, max(self.board.winfo_height(),self.row_tops[-1]),
-                               fill=ACCENT, width=1, tags="cursor")
-        self.board.create_polygon(x-5,21,x+5,21,x,28,fill=ACCENT,outline="",tags="cursor")
+        start = self.x_at(self.start_point())
+        if running and LEFT <= start <= self.board.winfo_width():
+            # The start point stays visible: Stop returns to it and Play starts there again.
+            self.board.create_line(start,23,start,bottom,fill=ACCENT,dash=(3,4),tags="cursor")
+            self.board.create_polygon(start-6,17,start+6,17,start,27,fill=ACCENT,outline="",tags="cursor")
+        if x < LEFT or x > self.board.winfo_width():
+            return
+        self.board.create_line(x, 23, x, bottom, fill=INK if running else ACCENT, width=1, tags="cursor")
+        self.board.create_polygon(x-5,21,x+5,21,x,28,fill=INK if running else ACCENT,outline="",tags="cursor")
 
 
 
@@ -1570,7 +1589,7 @@ class Studio(Arrangement):
             elif self.transport.mode=="record" and self.view_span and frame>=self.view_start+self.view_span:
                 self.view_start = frame-self.view_span//8
                 self.draw()
-            elif (self.transport.mode=="play" and self.view_span is not None
+            elif (self.transport.mode=="play" and self.view_span is not None and not self.drag
                     and self.view_start+self.span() <= frame < self.duration()
                     and frame < (self.play_end or self.duration())):
                 self.set_view(frame-self.span()*.05,self.span())
