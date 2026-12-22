@@ -319,6 +319,9 @@
       const per = length / n;
       const c = this.ctx;
       if (t.channels === 2) this.line(a, waveTop + band, b, waveTop + band, C.EDGE);
+      // The waveform shows the volume curve, as you will hear it.
+      const gain = clip.curve ? root.SW.curve.level(clip.curve) : null;
+      const louder = at => (gain ? gain((at - clip.start) / (clip.stop - clip.start)) : 1);
       c.fillStyle = color;
       c.strokeStyle = color;
       for (let ch = 0; ch < t.channels; ch++) {
@@ -329,7 +332,7 @@
           // At sample zoom show the signed waveform.
           c.beginPath();
           for (let i = 0; i < length; i++) {
-            const px = a + i * app.scale, v = Math.max(-1, Math.min(1, data[source + i] || 0));
+            const px = a + i * app.scale, v = Math.max(-1, Math.min(1, (data[source + i] || 0) * louder(source + i)));
             if (i) c.lineTo(px, mid - v * half); else c.moveTo(px, mid - v * half);
           }
           c.stroke();
@@ -344,7 +347,7 @@
           } else {
             for (let s = lo; s < hi; s++) { const v = data[s] < 0 ? -data[s] : data[s]; if (v > max) max = v; }
           }
-          heights[k] = Math.min(1, Math.pow(max, .54)) * half;
+          heights[k] = Math.min(1, Math.pow(max * louder((lo + hi) / 2), .54)) * half;
         }
         c.beginPath();
         const step = (b - a) / n;

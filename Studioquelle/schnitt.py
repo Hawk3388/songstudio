@@ -1,6 +1,8 @@
 """Schnittoperationen in Projekt-Samples. Clips verweisen auf unveränderte Aufnahmen."""
 from dataclasses import dataclass, replace
 
+import kurve
+
 
 def section(clips, left, right, shift=0):
     """Intersect with [left, right), translate onto the destination timeline."""
@@ -8,8 +10,10 @@ def section(clips, left, right, shift=0):
         lo = max(left, clip.offset)
         hi = clip.end if right is None else min(right, clip.end)
         if lo < hi:
+            length = clip.end - clip.offset
             yield replace(clip, start=clip.start + lo - clip.offset,
-                          stop=clip.start + hi - clip.offset, offset=lo + shift)
+                          stop=clip.start + hi - clip.offset, offset=lo + shift,
+                          curve=kurve.section(clip.curve, (lo-clip.offset)/length, (hi-clip.offset)/length))
 
 
 @dataclass(frozen=True)

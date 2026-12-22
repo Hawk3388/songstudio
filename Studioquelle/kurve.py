@@ -1,7 +1,7 @@
-"""Volume curves of notes. A curve runs once over each note, from its start to its end.
+"""Volume curves. A curve runs once over a note or an audio clip, from its start to its end.
 
 A curve is a tuple of (x, y) points with whole numbers from 0 to 100. x is the time
-within the note, y the volume. An empty tuple is the straight line at full volume.
+within it, y the volume. An empty tuple is the straight line at full volume.
 Webseite/js/kurve.js computes the same.
 """
 from functools import lru_cache
@@ -54,17 +54,34 @@ def values(curve, at):
 
 @lru_cache(maxsize=64)
 def gains(curve):
-    """257 gain steps over the note. Squared, so an even line sounds evenly louder."""
+    """257 gain steps from start to end. Squared, so an even line sounds evenly louder."""
     return np.clip(values(curve,np.linspace(0,100,257))/100,0,1)**2
 
 
 def envelope(curve, hold, frames):
     """Gain for every sample. The release keeps the volume of the last point."""
-    return np.interp(np.arange(frames),np.linspace(0,max(1,hold),257),gains(curve)).astype(np.float32)
+    steps, hold = gains(curve), max(1,hold)
+    if frames < 100_000:
+        return np.interp(np.arange(frames),np.linspace(0,hold,257),steps).astype(np.float32)
+    # Straight pieces between the steps, several times faster for whole songs.
+    out = np.full(frames,steps[-1],np.float32)
+    ramp = np.arange(hold//256+2,dtype=np.float32)
+    for k in range(256):
+        lo, hi = -(-k*hold//256), min(frames,-(-(k+1)*hold//256))
+        if lo >= hi:
+            break
+        slope = (steps[k+1]-steps[k])*256/hold
+        out[lo:hi] = ramp[:hi-lo]*np.float32(slope)+np.float32(steps[k]+(lo-k*hold/256)*slope)
+    return out
+
+
+def level(curve, at):
+    """Gain at positions from 0 to 1, for drawing."""
+    return np.interp(at,np.linspace(0,1,257),gains(curve))
 
 
 def section(curve, first, last):
-    """The part of a curve between two positions from 0 to 1, for a cut note."""
+    """The part of a curve between two positions from 0 to 1, for a cut note or clip."""
     if not curve or (first <= 0 and last >= 1):
         return curve
     start, end = (int(round(float(v))) for v in values(curve,(100*first,100*last)))

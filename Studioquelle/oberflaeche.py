@@ -422,12 +422,12 @@ def button(parent,text,action,bg=FIELD,fg=INK,icon=None):
 
 
 class CurveEditor(tk.Frame):
-    """Draw how the volume runs over a note. Hands every finished change to action(curve)."""
+    """Draw how the volume runs over a note or a clip. Hands every finished change to action(curve)."""
     PAD = 9
 
-    def __init__(self, parent, action, height=104, wide=False):
+    def __init__(self, parent, action, height=104, wide=False, empty="Keine Noten"):
         super().__init__(parent,bg=parent["bg"])
-        self.action = action
+        self.action, self.empty = action, empty
         self.points, self.mixed, self.active, self.held = kurve.STRAIGHT, False, True, None
         self.canvas = c = tk.Canvas(self,height=height,width=200,bg=DARK,highlightthickness=1,
                                     highlightbackground=EDGE,cursor="hand2")
@@ -449,7 +449,7 @@ class CurveEditor(tk.Frame):
         c.bind("<Button-3>",self.remove)
 
     def show(self, curve, mixed=False, active=True):
-        """mixed: the notes have different curves. The first change gives all the same one."""
+        """mixed: the notes or clips have different curves. The first change gives all the same one."""
         if self.held is not None:
             return
         self.points, self.mixed, self.active = curve or kurve.STRAIGHT, mixed, active
@@ -482,7 +482,7 @@ class CurveEditor(tk.Frame):
             c.create_line(p,y,w-p,y,fill=GRID)
         if not self.active or self.mixed and self.held is None:
             c.create_line(p,p,w-p,p,fill=SOFT,width=2,dash=(4,4))
-            c.create_text(w/2,h/2,text="Verschiedene Kurven" if self.active else "Keine Noten",fill=SOFT,
+            c.create_text(w/2,h/2,text="Verschiedene Kurven" if self.active else self.empty,fill=SOFT,
                           font=("Segoe UI",9))
             return
         n = max(2,(w-2*p)//3)

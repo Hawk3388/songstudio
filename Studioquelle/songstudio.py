@@ -1132,11 +1132,25 @@ class Studio(Arrangement):
         if getattr(self,"inspector_job",None) is None:
             self.inspector_job=self.root.after_idle(self.inspector)
 
-    def curve_notes(self):
-        """The notes the curve in the side panel is for, and what to call them."""
+    def curve_clips(self, t):
+        """On an audio track the curve runs over whole clips."""
+        clips = t.clips
+        if self.region:
+            lo,hi = self.region
+            clips = tuple(c for c in clips if c.offset<hi and lo<c.end)
+        if len(clips)==1:
+            return clips,"Nur der markierte Block" if len(t.clips)>1 else "Der ganze Block"
+        if not clips:
+            return clips,"Kein Block markiert"
+        return clips,"Alle Blöcke dieser Spur" if len(clips)==len(t.clips) else f"{len(clips)} markierte Blöcke"
+
+    def curve_target(self):
+        """The notes or clips the curve in the side panel is for, and what to call them."""
         t = self.tracks[self.selected] if 0<=self.selected<len(self.tracks) else None
-        if t is None or not t.instrument:
+        if t is None:
             return (),""
+        if not t.instrument:
+            return self.curve_clips(t)
         if not self.region:
             return t.notes,"Alle Blöcke dieser Spur"
         lo,hi = self.region
@@ -1153,24 +1167,42 @@ class Studio(Arrangement):
         self.curve_job=None
         if self.curve_editor is None or not self.curve_editor.winfo_exists():
             return
-        notes,text = self.curve_notes()
-        curves = {n.curve for n in notes}
+        parts,text = self.curve_target()
+        curves = {part.curve for part in parts}
         self.curve_label.config(text=text)
-        self.curve_editor.show(next(iter(curves)) if len(curves)==1 else (),len(curves)>1,bool(notes))
+        self.curve_editor.show(next(iter(curves)) if len(curves)==1 else (),len(curves)>1,bool(parts))
 
     def set_curve(self, curve):
         if not self.editable():
             self.refresh_curve()
             return
-        notes = set(self.curve_notes()[0])
-        t = self.tracks[self.selected]
-        if all(n.curve==curve for n in notes):
+        parts = set(self.curve_target()[0])
+        if all(part.curve==curve for part in parts):
             self.refresh_curve()
             return
+        t = self.tracks[self.selected]
         tracks = list(self.tracks)
-        tracks[self.selected] = t.with_notes([replace(n,curve=curve) if n in notes else n for n in t.notes])
+        changed = [replace(part,curve=curve) if part in parts else part for part in (t.notes if t.instrument else t.clips)]
+        tracks[self.selected] = t.with_notes(changed) if t.instrument else t.with_clips(changed)
         self.change(tracks,location=(self.rows,self.region,self.cursor))
-        self.info("Lautstärkekurve geändert · Sie läuft über jede Note.")
+        self.info("Lautstärkekurve geändert · Sie läuft über jede Note." if t.instrument else
+                  "Lautstärkekurve geändert · Sie läuft über jeden Block.")
+
+    def curve_section(self, t):
+        """The volume curve in the side panel. Every track with notes or recordings has it."""
+        if not t.instrument and not t.clips:
+            return
+        p = self.side
+        self.section("Lautstärkekurve")
+        self.curve_label=label(p,"",10,ACCENT)
+        self.curve_label.pack(anchor="w",pady=(0,5))
+        self.curve_editor=CurveEditor(p,self.set_curve,empty="Keine Noten" if t.instrument else "Kein Block")
+        self.curve_editor.pack(fill="x")
+        self.refresh_curve()
+        self.explanation(("Läuft über jede Note. " if t.instrument else "Läuft einmal über jeden Block. ")
+                         + "Punkt ziehen, Klick setzt einen neuen, Rechtsklick löscht ihn. "
+                         + ("Markiere einen Block oder in der Piano-Roll einzelne Noten." if t.instrument else
+                            "Klicke einen Block an, um nur ihn zu ändern."))
 
     def inspector(self):
         self.curve_editor=None
@@ -1213,6 +1245,7 @@ class Studio(Arrangement):
             self.switch("Vorlage anhören","monitor_guide",t)
             self.switch("Tonvorgabe deaktivieren","mute",t)
             self.explanation("Nur zum Mithören. Die Vorlage wird nie mit exportiert.")
+            self.curve_section(t)
             return
         gain=t.gain-t.import_gain if t.role=="Gesang" and t.auto_mix else t.gain
         base=t.import_gain if t.role=="Gesang" and t.auto_mix else 0
@@ -1239,18 +1272,12 @@ class Studio(Arrangement):
                 rootbox.bind("<<ComboboxSelected>>",lambda _:self.set_root(LOW+rootbox.current()))
                 self.explanation("Auf dem Grundton spielt der Klang in Originalhöhe. "
                                  "Erkennt Songstudio ihn falsch, stelle ihn hier ein.")
-            self.section("Lautstärkekurve")
-            self.curve_label=label(p,"",10,ACCENT)
-            self.curve_label.pack(anchor="w",pady=(0,5))
-            self.curve_editor=CurveEditor(p,self.set_curve)
-            self.curve_editor.pack(fill="x")
-            self.refresh_curve()
-            self.explanation("Läuft über jede Note. Punkt ziehen, Klick setzt einen neuen, Rechtsklick löscht ihn. "
-                             "Markiere einen Block oder in der Piano-Roll einzelne Noten.")
+            self.curve_section(t)
             button(p,"  Anderen Klang laden …" if t.instrument == CUSTOM else "  Eigenen Klang laden …",
                    lambda:self.load_sample(self.selected),FIELD,INK,self.art.icon("open","muted")).pack(fill="x",pady=6)
             return
         if t.role!="Gesang":
+            self.curve_section(t)
             return
         tabs=tk.Frame(p,bg=BG,padx=3,pady=3)
         tabs.pack(fill="x",pady=(10,8))
@@ -1289,6 +1316,7 @@ class Studio(Arrangement):
             self.slider("Stärke","strength",t.strength,0,100,"%")
         else:
             self.switch("Tonhöhe korrigieren","tune",v)
+        self.curve_section(t)
         button(p,"Weniger  ▴" if self.advanced else "Mehr  ▾",self.more_settings,PAPER,SOFT).pack(anchor="w",pady=6)
         if not self.advanced:
             return

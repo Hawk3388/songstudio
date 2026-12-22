@@ -261,10 +261,16 @@
     }
 
     // ---------- Inspector ----------
-    /** The notes the curve in the side panel is for, and what to call them. */
+    /** The notes or audio clips the curve in the side panel is for, and what to call them. */
     curveTarget() {
       const t = this.tracks[this.selected];
-      if (!t || !t.instrument) return null;
+      if (!t) return null;
+      if (!t.instrument) {
+        const [lo, hi] = this.region || [-Infinity, Infinity];
+        const clips = t.clips.filter(c => c.offset < hi && lo < M.clipEnd(c)), n = clips.length;
+        return { clips, text: !n ? "Kein Block markiert" : n === 1 ? (t.clips.length > 1 ? "Nur der markierte Block" : "Der ganze Block") :
+          n === t.clips.length ? "Alle Blöcke dieser Spur" : `${n} markierte Blöcke` };
+      }
       const chosen = this.roll.row >= 0 ? this.roll.selection : null;
       if (chosen) {
         const n = chosen.size;
@@ -286,7 +292,7 @@
       this.curveSeen = seen;
       const target = this.curveTarget();
       if (!target) return;
-      const curves = new Map(target.notes.map(n => [JSON.stringify(n[4] || []), n[4] || []]));
+      const curves = new Map((target.clips ? target.clips.map(c => c.curve || []) : target.notes.map(n => n[4] || [])).map(v => [JSON.stringify(v), v]));
       if (target.next) curves.set("", this.roll.curve);
       this.curveLabel.textContent = target.text;
       this.curveEditor.show(curves.size === 1 ? curves.values().next().value : [], curves.size > 1, curves.size > 0);
@@ -296,11 +302,27 @@
       this.curveSeen = null;
       const target = this.editable() && this.curveTarget();
       if (!target) { this.refreshCurve(); return; }
+      if (target.clips) {
+        const clips = this.tracks[this.selected].clips, changed = clips.map(c => (target.clips.includes(c) ? M.clipCurve(c, curve) : c));
+        if (JSON.stringify(changed) === JSON.stringify(clips)) { this.refreshCurve(); return; }
+        this.setTrack(this.selected, { clips: changed }, "Lautstärkekurve geändert · Sie läuft über jeden Block.");
+        return;
+      }
       if (this.roll.row >= 0) { this.roll.setCurve(curve); this.refreshCurve(); return; }
       const t = this.tracks[this.selected], chosen = new Set(target.notes);
       const notes = t.notes.map(n => (chosen.has(n) ? M.withCurve(n, curve) : n));
       if (JSON.stringify(notes) === JSON.stringify(t.notes)) { this.refreshCurve(); return; }
       this.setTrack(this.selected, { notes }, "Lautstärkekurve geändert · Sie läuft über jede Note.");
+    }
+
+    /** The volume curve in the side panel. Every track with notes or recordings has it. */
+    curveSection(box, hint) {
+      box.appendChild(U.el("div", "section", "LAUTSTÄRKEKURVE"));
+      this.curveLabel = U.el("p", "curve-for");
+      this.curveEditor = new SW.curve.Editor(curve => this.setCurve(curve), this.tracks[this.selected].instrument ? "Keine Noten" : "Kein Block");
+      box.append(this.curveLabel, this.curveEditor.node, U.el("p", "facts", hint));
+      this.curveSeen = null;
+      this.refreshCurve();
     }
 
     inspector() {
@@ -381,13 +403,7 @@
         const own = U.button(t.instrument === M.CUSTOM ? "Anderen Klang laden …" : "Eigenen Klang laden …", () => this.loadSample(row), "field wide", "open", "muted");
         own.style.marginTop = "8px";
         box.appendChild(own);
-        box.appendChild(U.el("div", "section", "LAUTSTÄRKEKURVE"));
-        this.curveLabel = U.el("p", "curve-for");
-        this.curveEditor = new SW.curve.Editor(curve => this.setCurve(curve));
-        box.append(this.curveLabel, this.curveEditor.node,
-          U.el("p", "facts", "Läuft über jede Note. Punkt ziehen, Klick setzt einen neuen, Rechtsklick löscht ihn. Markiere einen Block oder in der Piano-Roll einzelne Noten."));
-        this.curveSeen = null;
-        this.refreshCurve();
+        this.curveSection(box, "Läuft über jede Note. Punkt ziehen, Klick setzt einen neuen, Rechtsklick löscht ihn. Markiere einen Block oder in der Piano-Roll einzelne Noten.");
         box.appendChild(U.el("div", "section", "FORMEN"));
         const labels = ["Brillanz", "Ausklang", "Raum"];
         labels.forEach((label, k) => {
@@ -404,6 +420,7 @@
         const clips = t.clips.length;
         const length = M.trackEnd(t) - M.trackStart(t);
         box.appendChild(U.el("p", "facts", `${t.channels === 2 ? "Stereo" : "Mono"}  ·  ${clips} ${clips === 1 ? "Clip" : "Clips"}${clips ? "  ·  " + B.clock(length) : ""}`));
+        if (clips) this.curveSection(box, "Läuft einmal über jeden Block. Punkt ziehen, Klick setzt einen neuen, Rechtsklick löscht ihn. Klicke einen Block an, um nur ihn zu ändern.");
         const note = U.el("div", "note-box");
         note.innerHTML = t.role === "Gesang" ?
           "Auto-Tune, Hall, Chor und der Automix gibt es in der <a href=\"https://github.com/Hawk3388/songstudio/releases/latest\" target=\"_blank\" rel=\"noopener\">Desktop-App</a>. Speichere dein Projekt als .songstudio und öffne es dort." :

@@ -17,6 +17,7 @@ def load_processor():
 
 
 def timeline(tracks, length, channels, use_gain):
+    """use_gain: with the fader and the volume curves, otherwise as recorded."""
     audio = np.zeros((length, channels), np.float32)
     for t in tracks:
         gain = 10 ** (t.gain / 20) if use_gain else 1
@@ -27,6 +28,8 @@ def timeline(tracks, length, channels, use_gain):
             samples = clip.asset.samples[clip.start:clip.start + end - clip.offset]
             if channels == 1 and samples.shape[1] == 2:
                 samples = samples.mean(axis=1, keepdims=True)
+            if use_gain:
+                samples = t.shaped(samples, clip.offset)
             audio[clip.offset:end] += samples * gain
     return audio
 
@@ -141,7 +144,8 @@ def export_mix(path, tracks, mixer, cached=None, status=lambda message: None, pr
                         source = folder / f"take-{i}.wav"
                         sf.write(source, audio, RATE, subtype="FLOAT")
                         inputs.append(dict(pfad=str(source), name=t.name, db=t.gain - t.import_gain,
-                                           hall=t.hall, choir=t.choir, room=t.room, strength=t.strength/100))
+                                           hall=t.hall, choir=t.choir, room=t.room, strength=t.strength/100,
+                                           volume=t.volume(0, length)))
                     del audio
                 if inputs:
                     # Preserve manually mixed or bypassed vocals as a separate bus.

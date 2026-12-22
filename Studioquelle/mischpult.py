@@ -20,9 +20,11 @@ import melodie
 import effekte
 import pegel
 import instrumente
+import kurve
 from vorhoeren import normalize
 
 RATE = pegel.RATE
+BLEND = round(.005*RATE)  # between the volumes of two joined clips
 ROLES = ("Beat", "Gesang", "Keyboard", "Melodievorlage")
 NOTES = ("C", "Des", "D", "Es", "E", "F", "Fis", "G", "As", "A", "B", "H")
 KEYS = ("Alle Halbtöne",) + tuple(n + "-Dur" for n in NOTES) + tuple(n + "-Moll" for n in NOTES)
@@ -87,6 +89,7 @@ class Clip:
     stop: int
     offset: int
     name: str = ""
+    curve: tuple = ()
 
     @property
     def end(self):
@@ -114,6 +117,7 @@ class Track:
     tuning_mode: str = "music"
     extra_clips: tuple = ()
     clip_name: str = ""
+    clip_curve: tuple = ()
     channels: int = 0
     auto_mix: bool = False
     import_gain: float = 0.0
@@ -198,7 +202,7 @@ class Track:
     def clips(self):
         if self.stop == self.start:
             return ()
-        return (Clip(self.asset, self.start, self.stop, self.offset, self.clip_name),) + self.extra_clips
+        return (Clip(self.asset, self.start, self.stop, self.offset, self.clip_name, self.clip_curve),) + self.extra_clips
 
     @property
     def sound_end(self):
@@ -213,6 +217,7 @@ class Track:
         if self.instrument:
             return [replace(c,stop=len(c.asset.samples)) for c in self.clips]
         # A split without a gap must not change gain or restart the effects.
+        # The volume curves of the clips are applied afterwards, see shaped().
         runs = []
         for clip in self.clips:
             if (runs and runs[-1].asset is clip.asset and runs[-1].end == clip.offset
@@ -221,6 +226,39 @@ class Track:
             else:
                 runs.append(clip)
         return runs
+
+    def curves(self, start, stop):
+        """The volume curves within a take, relative to its start."""
+        if not any(c.curve for c in self.clips):
+            return ()
+        return tuple((c.curve, c.offset-start, c.end-start) for c in self.clips if c.offset < stop and c.end > start)
+
+    def volume(self, start, stop):
+        """Gain of the volume curves for each sample of the timeline, or None for full volume.
+
+        Note tracks have their curves in the notes.
+        """
+        if self.instrument or not any(c.curve for c in self.clips):
+            return None
+        out = np.ones(stop-start, np.float32)
+        end = last = None
+        for c in self.clips:
+            frames = c.end-c.offset
+            if c.offset < stop and c.end > start and (c.curve or c.offset == end):
+                gains = kurve.envelope(c.curve, frames, frames) if c.curve else np.ones(frames, np.float32)
+                if c.offset == end:
+                    # A sudden step between two joined clips would click.
+                    n = min(BLEND, frames)
+                    gains[:n] = np.linspace(last, gains[n-1], n)
+                lo, hi = max(start, c.offset), min(stop, c.end)
+                out[lo-start:hi-start] = gains[lo-c.offset:hi-c.offset]
+            end, last = c.end, float(kurve.gains(c.curve)[-1])
+        return out
+
+    def shaped(self, audio, offset):
+        """Audio of this track from a timeline position on, with the volume curves of its clips."""
+        volume = self.volume(offset, offset+len(audio))
+        return audio if volume is None else np.multiply(audio, volume[:,None], dtype=np.float32)
 
     def with_clips(self, clips):
         clips = tuple(sorted(clips, key=lambda clip: clip.offset))
@@ -236,10 +274,11 @@ class Track:
 
     def _replace_clips(self, clips):
         if not clips:
-            return replace(self, start=0, stop=0, offset=0, extra_clips=(), clip_name="")
+            return replace(self, start=0, stop=0, offset=0, extra_clips=(), clip_name="", clip_curve=())
         first = clips[0]
         return replace(self, asset=first.asset, start=first.start, stop=first.stop,
-                       offset=first.offset, extra_clips=clips[1:], clip_name=first.name)
+                       offset=first.offset, extra_clips=clips[1:], clip_name=first.name,
+                       clip_curve=first.curve)
 
     @property
     def length(self):
@@ -403,8 +442,11 @@ class Mixer:
                 analysis[owner] = tuple(a+b for a,b in zip(analysis.get(owner, (0,0,0)), counts))
                 if t.balance:
                     gain *= pegel.match(level, music, t.offset)
+                # After the effects and their levels, or they would even the curve out again.
+                # Before the hall, which fades with the voice.
+                audio = owner.shaped(audio, t.offset)
                 if t.hall or t.choir:
-                    wet_key = (signature, t.hall, t.choir)
+                    wet_key = (signature, t.hall, t.choir, owner.curves(t.offset, t.offset+t.length))
                     wet = self.cache.get(wet_key)
                     if wet is None:
                         wet = self.previous.get(wet_key)
@@ -412,6 +454,8 @@ class Mixer:
                         wet = effekte.send(audio, t.hall, t.choir)
                     used[wet_key] = wet
                     mix[t.offset:t.offset+len(wet)] += wet * gain
+            else:
+                audio = owners[t].shaped(audio, t.offset)
             mix[t.offset:t.offset+t.length] += audio if gain == 1 else audio * gain
         # Retain the previous wet take for a quick A/B comparison, only while bypassed.
         dry_assets = {t.asset for t in audible if t.role=="Gesang" and t.dry}
@@ -466,7 +510,7 @@ def save_project(path, tracks):
             for t in tracks:
                 # Only real fields: cached values such as notes stay out of the file.
                 entry = {f.name: getattr(t, f.name) for f in fields(t)
-                         if f.name not in ("asset", "start", "stop", "offset", "extra_clips","clip_name","sample")}
+                         if f.name not in ("asset", "start", "stop", "offset", "extra_clips","clip_name","clip_curve","sample")}
                 entry["clips"] = []
                 if t.instrument:
                     notes = t.notes
@@ -487,7 +531,10 @@ def save_project(path, tracks):
                 entry.pop("timbre")
                 for clip in t.clips:
                     member = assets.setdefault(clip.asset, f"spuren/{len(assets)}.wav")
-                    entry["clips"].append(dict(file=member, start=clip.start, stop=clip.stop, offset=clip.offset, name=clip.name))
+                    part = dict(file=member, start=clip.start, stop=clip.stop, offset=clip.offset, name=clip.name)
+                    if clip.curve:
+                        part["curve"] = clip.curve
+                    entry["clips"].append(part)
                 entries.append(entry)
             stored = [(a.samples, m) for a, m in assets.items()] + [(s.samples, m) for s, m in sounds.items()]
             for samples, member in stored:
@@ -499,7 +546,7 @@ def save_project(path, tracks):
             # The horns, drums and slides are unknown to 0.6.1 and older.
             new = any(t.instrument in instrumente.NEW_SOUNDS for t in tracks)
             # Volume curves are unknown to 0.7.0 and older.
-            curves = any(n.curve for t in tracks for n in t.notes)
+            curves = any(part.curve for t in tracks for part in (*t.notes, *t.clips))
             version = (11 if curves else 10 if new else 9 if sounds else 8 if any("blocks" in e for e in entries)
                        else 7 if any(t.instrument for t in tracks) else 5)
             archive.writestr("projekt.json", json.dumps({"version": version, "tracks": entries}, ensure_ascii=False))
@@ -541,7 +588,8 @@ def load_project(path):
                 if name not in assets:
                     with archive.open(name) as member:
                         assets[name] = read_audio(member)
-                clip = Clip(assets[name], part["start"], part["stop"], part["offset"], str(part.get("name","")))
+                clip = Clip(assets[name], part["start"], part["stop"], part["offset"], str(part.get("name","")),
+                            kurve.checked(part.get("curve", [])))
                 if (not all(type(v) is int for v in (clip.start, clip.stop, clip.offset))
                         or not 0 <= clip.start < clip.stop <= len(clip.asset.samples)
                         or clip.offset < (clips[-1].end if clips else 0)):

@@ -127,6 +127,13 @@
   const byOffset = (a, b) => a.offset - b.offset;
   const byStart = (a, b) => a[0] - b[0] || a[2] - b[2] || a[1] - b[1];
 
+  /** The same audio clip with another volume curve. A straight one is not stored. */
+  function clipCurve(clip, curve) {
+    const out = Object.assign({}, clip);
+    if (curve && curve.length) out.curve = curve; else delete out.curve;
+    return out;
+  }
+
   /** Intersect with [left, right) and translate onto the destination timeline. */
   function section(clips, left, right, shift = 0) {
     const out = [];
@@ -134,7 +141,9 @@
       const lo = Math.max(left, c.offset);
       const hi = right == null ? clipEnd(c) : Math.min(right, clipEnd(c));
       if (lo < hi) {
-        out.push(Object.assign({}, c, { start: c.start + lo - c.offset, stop: c.start + hi - c.offset, offset: lo + shift }));
+        const length = clipEnd(c) - c.offset;
+        const part = Object.assign({}, c, { start: c.start + lo - c.offset, stop: c.start + hi - c.offset, offset: lo + shift });
+        out.push(c.curve ? clipCurve(part, K.section(c.curve, (lo - c.offset) / length, (hi - c.offset) / length)) : part);
       }
     }
     return out;
@@ -353,7 +362,7 @@
   const api = {
     RATE, ROLES, LOW_SOUNDS, BASSES, MELODIES, DRUMS, SOUNDS, OLD_SOUNDS, NEW_SOUNDS, CUSTOM, SAMPLE_SECONDS, DEFAULT_TIMBRE, LOW, HIGH, uid, noteName, makeTrack, clipEnd,
     assetIds, detectRoot, prepareSample,
-    section, noteSection, withCurve, copyRange, splice, split, trim, moveClip, shiftTrack, paste, trackEnd,
+    section, noteSection, withCurve, clipCurve, copyRange, splice, split, trim, moveClip, shiftTrack, paste, trackEnd,
     trackStart, duration, edges, retime, sameContent, audible, withContent, noteBlocks, retimeTrack, barOf,
   };
   root.SW = root.SW || {};

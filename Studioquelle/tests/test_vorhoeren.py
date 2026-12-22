@@ -12,7 +12,8 @@ import soundfile as sf
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import vorhoeren
 import einstellungen
-from autoexport import export_mix, export_master
+from autoexport import export_mix, export_master, timeline
+import schnitt
 from mischpult import Asset, Track, Mixer, RATE, atomic_file
 from transport import DeviceAudio, Transport, output_audio
 
@@ -41,6 +42,52 @@ class PlaybackTests(unittest.TestCase):
                     self.assertEqual(steps, sorted(steps))
                     self.assertEqual(steps[-1], 100)
         self.assertEqual(vorhoeren.original([self.guide, replace(self.beat, solo=True)])[1], [])
+
+    def test_volume_curve_of_a_clip_is_the_same_everywhere(self):
+        fade = replace(self.beat, clip_curve=((0,0),(100,100)))
+        gain = np.linspace(0, 1, RATE, endpoint=False)**2
+        expected = np.repeat((.1*gain)[:,None], 2, axis=1)
+        rendered = Mixer().render([fade])[0]
+        np.testing.assert_allclose(rendered, expected, atol=1e-5)
+        np.testing.assert_array_equal(rendered, vorhoeren.original([fade])[0])
+        np.testing.assert_array_equal(rendered, timeline([fade], RATE, 2, True))
+        self.assertEqual(timeline([fade], RATE, 2, False).min(), np.float32(.1))
+        guide = replace(self.guide, offset=0, clip_curve=((0,0),(100,100)))
+        np.testing.assert_allclose(vorhoeren.monitor(np.zeros((0,2),np.float32), [guide], RATE), expected, atol=1e-5)
+        # Cutting anywhere keeps the sound, and each half can get its own curve.
+        cut = schnitt.split(fade, (RATE//4, RATE//2))
+        np.testing.assert_allclose(Mixer().render([cut])[0], rendered, atol=.002)
+        one = cut.with_clips([replace(c, curve=((0,30),(100,30)) if i == 1 else ()) for i, c in enumerate(cut.clips)])
+        mix = Mixer().render([one])[0][:,0]
+        np.testing.assert_allclose(mix[[100, 3*RATE//8, RATE-100]], [.1, .009, .1], atol=1e-6)
+        self.assertLess(np.abs(np.diff(mix)).max(), .001)
+        self.assertEqual([c.curve for c in schnitt.move_clip(one, 2, RATE).clips], [(), ((0,30),(100,30)), ()])
+
+    def test_volume_curve_of_a_voice_follows_the_effects(self):
+        time = np.arange(2*RATE)/RATE
+        voice = Track(Asset((.2*np.sin(2*np.pi*225*time)).astype(np.float32)[:,None]), "Take", "Gesang", 2*RATE,
+                      hall=60, choir=30, room=True)
+        beat = replace(self.beat, asset=Asset(np.full((2*RATE,2), .1, np.float32)), stop=2*RATE, mute=False)
+        fade = replace(voice, clip_curve=((0,100),(100,0)))
+        silent = replace(voice, clip_curve=((0,0),(100,0)))
+        mixer = Mixer()
+        for curve in (voice, fade, silent):
+            curve = replace(curve, gain=-12)
+            np.testing.assert_array_equal(mixer.render([beat, curve])[0], Mixer().render([beat, curve])[0])
+        base = Mixer().render([beat])[0]
+        def heard(track):
+            mix = Mixer().render([beat, replace(track, gain=-12)])[0]
+            mix[:len(base)] -= base
+            return mix
+        plain, faded = heard(voice), heard(fade)
+        level = lambda x, at: np.sqrt(np.mean(x[at:at+RATE//5]**2))
+        self.assertGreater(level(plain, 0), .003)
+        self.assertGreater(level(faded, 0)/level(plain, 0), .75)
+        self.assertLess(level(faded, 9*RATE//5)/level(plain, 9*RATE//5), .25)
+        self.assertLess(level(faded, 2*RATE)/level(plain, 2*RATE), .5)
+        self.assertFalse(heard(silent).any())
+        dry = replace(fade, dry=True, gain=0)
+        np.testing.assert_allclose(Mixer().render([dry])[0][:,0], dry.clip[:,0]*dry.volume(0, 2*RATE), atol=1e-6)
 
     def test_audition_does_not_change_position_or_restart_loop(self):
         t = Transport()

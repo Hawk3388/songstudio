@@ -67,6 +67,34 @@ class SchnittTests(unittest.TestCase):
         for lane in replaced:
             np.testing.assert_array_equal(Mixer().render([lane])[0],stereo.clip)
 
+    def test_volume_curves_of_clips_survive_cuts_and_saving(self):
+        rise, fall = ((0,0),(100,100)), ((0,100),(100,0))
+        lane = self.take.with_clips([Clip(self.take.asset,0,10,0,"A",rise),Clip(self.take.asset,0,8,10,"B",fall)])
+        self.assertEqual([c.curve for c in schnitt.split(lane,(5,)).clips],[((0,0),(100,50)),((0,50),(100,100)),fall])
+        copied = schnitt.copy_range([lane],(0,),10,18)
+        pasted,_ = schnitt.paste([lane],(0,),20,20,copied)
+        self.assertEqual([c.curve for c in pasted[0].clips],[rise,fall,fall])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"kurve.songstudio"
+            for tracks,version in (([lane,self.take],11),([self.take],5)):
+                save_project(path,tracks)
+                with ZipFile(path) as archive:
+                    manifest = json.loads(archive.read("projekt.json"))
+                self.assertEqual(manifest["version"],version)
+                self.assertNotIn("clip_curve",manifest["tracks"][0])
+                back = load_project(path)
+                self.assertEqual([[(c.name,c.curve) for c in t.clips] for t in back],
+                                 [[(c.name,c.curve) for c in t.clips] for t in tracks])
+                np.testing.assert_array_equal(Mixer().render(back)[0],Mixer().render(tracks)[0])
+            manifest["tracks"][0]["clips"][0]["curve"] = [[0,0],[100,101]]
+            with ZipFile(path) as archive:
+                wav = archive.read("spuren/0.wav")
+            with ZipFile(path,"w") as archive:
+                archive.writestr("projekt.json",json.dumps(manifest))
+                archive.writestr("spuren/0.wav",wav)
+            with self.assertRaisesRegex(ValueError,"Lautstärkekurve"):
+                load_project(path)
+
     def test_shared_originals_and_empty_lane_survive_save(self):
         lanes = [schnitt.split(self.take,(9,)),self.empty,self.take]
         with tempfile.TemporaryDirectory() as folder:

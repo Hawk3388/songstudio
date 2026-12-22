@@ -45,7 +45,7 @@ def main():
     stereo = Asset(rng.uniform(-.5, .5, (44100, 2)).astype("float32"))
     mono = Asset(rng.uniform(-.5, .5, (30000, 1)).astype("float32"))
     beat = Track(stereo, "Beat", "Beat", 44100)
-    voice = Track(mono, "Stimme", "Gesang", 20000, start=1000, offset=5000, strength=76)
+    voice = Track(mono, "Stimme", "Gesang", 20000, start=1000, offset=5000, strength=76, clip_curve=((0, 100), (100, 20)))
     keys = Track(Asset(np.zeros((1, 2), "float32")), "Bass 1", "Keyboard", 0, instrument="808 Slide").with_notes(
         [instrumente.Note(0, 22050, 36, 96), instrumente.Note(22050, 44100, 43, 110, ((0, 20), (100, 90)))])
     # A split note clip, the second half moved: the browser must keep both clips.
@@ -75,7 +75,7 @@ def main():
         assert (mine.instrument, mine.sample.root, mine.sample.cents, mine.sample.name) == (instrumente.CUSTOM, 55, 30, "Chop")
         assert np.allclose(mine.sample.samples, sound.samples) and mine.notes == chop.notes
         assert tracks[1].strength == 76, "Desktop-Einstellungen gehen beim Speichern im Web nicht verloren"
-        assert tracks[1].clips[0].offset == 5000
+        assert [(c.offset, c.curve) for c in tracks[1].clips] == [(5000, ((0, 100), (100, 20)))] and not tracks[0].clip_curve
         assert np.allclose(tracks[0].clips[0].asset.samples, stereo.samples)
         assert [(n.start, n.pitch) for n in tracks[3].notes] == [(3*88200+500+44100, 64)], tracks[3].notes
         assert [(c.offset, c.end) for c in tracks[3].clips] == [(3*88200+500, 4*88200+500)]

@@ -172,6 +172,25 @@ test("own sound is trimmed, tuned and saved as version 9", async () => {
   assert.strictEqual(loaded.tracks[2].sample, null);
 });
 
+test("audio clips keep their volume curve when cut, moved and saved", async () => {
+  const K = require("../js/kurve.js");
+  const asset = F.makeAsset([new Float32Array(1000).fill(.5)]), rise = K.PRESETS.Lauter;
+  const clip = { asset: asset.id, start: 0, stop: 1000, offset: 0, name: "" };
+  const lane = M.makeTrack({ name: "Beat", role: "Beat", clips: [M.clipCurve(clip, rise)] });
+  const halves = M.split(lane, [500]);
+  assert.deepStrictEqual(halves.clips.map(c => c.curve), [[[0, 0], [100, 50]], [[0, 50], [100, 100]]]);
+  assert.deepStrictEqual(M.moveClip(halves, 1, 800).clips[1].curve, [[0, 50], [100, 100]]);
+  assert.ok(!("curve" in M.clipCurve(lane.clips[0], [])));
+  assert.ok(Math.abs(K.gains(rise, .5, 1)[128] - .75 * .75) < 1e-6);
+  for (const [track, version] of [[lane, 11], [Object.assign({}, lane, { clips: [clip] }), 5]]) {
+    const parts = F.saveSongstudio([track], new Map([[asset.id, asset]]));
+    const data = Buffer.concat(parts.map(p => Buffer.from(p.buffer, p.byteOffset, p.byteLength)));
+    assert.ok(data.includes(`"version":${version}`));
+    const back = await F.loadSongstudio(data.buffer.slice(data.byteOffset, data.byteOffset + data.length), () => { throw new Error("resample"); });
+    assert.deepStrictEqual(back.tracks[0].clips[0].curve, track.clips[0].curve);
+  }
+});
+
 test("volume curves match the desktop, follow cuts and are saved as version 11", async () => {
   const K = require("../js/kurve.js");
   const curve = [[0, 0], [30, 80], [55, 40], [100, 100]];

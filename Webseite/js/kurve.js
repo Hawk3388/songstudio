@@ -1,5 +1,5 @@
 "use strict";
-// Lautstärkekurven der Noten. Eine Kurve läuft über jede Note, vom Anfang bis zum Ende.
+// Lautstärkekurven. Eine Kurve läuft über jede Note und jeden Audioclip, vom Anfang bis zum Ende.
 // Punkte [Zeit, Lautstärke] von 0 bis 100, gerechnet wie in Studioquelle/kurve.py.
 // Eine leere Liste ist die gerade Linie bei voller Lautstärke.
 (function (root) {
@@ -48,14 +48,20 @@
     };
   }
 
-  /** 257 gain steps over the note. Squared, so an even line sounds evenly louder. */
-  function gains(curve) {
-    const height = shape(curve), out = new Float32Array(257);
-    for (let i = 0; i < 257; i++) out[i] = Math.pow(Math.min(1, Math.max(0, height(i / 2.56) / 100)), 2);
+  /** Gain at a position from 0 to 1. Squared, so an even line sounds evenly louder. */
+  function level(curve) {
+    const height = shape(curve);
+    return at => Math.pow(Math.min(1, Math.max(0, height(100 * at) / 100)), 2);
+  }
+
+  /** 257 gain steps over the note or clip, or over a part of it. */
+  function gains(curve, first = 0, last = 1) {
+    const gain = level(curve), out = new Float32Array(257);
+    for (let i = 0; i < 257; i++) out[i] = gain(first + (last - first) * i / 256);
     return out;
   }
 
-  /** The part of a curve between two positions from 0 to 1, for a cut note. */
+  /** The part of a curve between two positions from 0 to 1, for a cut note or clip. */
   function section(curve, first, last) {
     if (!curve || !curve.length || (first <= 0 && last >= 1)) return curve || [];
     const height = shape(curve), inside = new Map();
@@ -70,13 +76,13 @@
 
   /** The drawing field with its presets. Hands every finished change to action(curve). */
   class Editor {
-    constructor(action) {
+    constructor(action, empty = "Keine Noten") {
       const U = root.SW.ui;
-      this.action = action;
+      this.action = action; this.empty = empty;
       this.points = STRAIGHT; this.mixed = false; this.active = true; this.held = -1;
       this.node = U.el("div", "curve");
       this.canvas = U.el("canvas");
-      this.canvas.setAttribute("aria-label", "Lautstärkekurve über eine Note");
+      this.canvas.setAttribute("aria-label", "Lautstärkekurve");
       const presets = U.el("div", "curve-presets");
       this.buttons = Object.entries(PRESETS).map(([name, curve]) => {
         const b = U.button(name, () => this.action(curve.map(p => p.slice())), "field small");
@@ -93,7 +99,7 @@
       new ResizeObserver(() => this.draw()).observe(c);
     }
 
-    /** mixed: the notes have different curves. The first change gives all the same one. */
+    /** mixed: the notes or clips have different curves. The first change gives all the same one. */
     show(curve, mixed = false, active = true) {
       if (this.held >= 0) return;
       this.points = curve && curve.length ? curve : STRAIGHT;
@@ -137,7 +143,7 @@
         c.strokeStyle = "#a4b1ca"; c.lineWidth = 2; c.setLineDash([4, 4]);
         c.beginPath(); c.moveTo(PAD, PAD); c.lineTo(w - PAD, PAD); c.stroke();
         c.fillStyle = "#a4b1ca"; c.font = '12px "Segoe UI", system-ui, sans-serif'; c.textAlign = "center"; c.textBaseline = "middle";
-        c.fillText(this.active ? "Verschiedene Kurven" : "Keine Noten", w / 2, h / 2);
+        c.fillText(this.active ? "Verschiedene Kurven" : this.empty, w / 2, h / 2);
         return;
       }
       const height = shape(this.points);
@@ -189,6 +195,6 @@
   }
 
   root.SW = root.SW || {};
-  root.SW.curve = { MAX_POINTS, STRAIGHT, PRESETS, checked, shape, gains, section, Editor };
+  root.SW.curve = { MAX_POINTS, STRAIGHT, PRESETS, checked, shape, level, gains, section, Editor };
   if (typeof module !== "undefined" && module.exports) module.exports = root.SW.curve;
 })(typeof window !== "undefined" ? window : globalThis);

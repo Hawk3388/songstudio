@@ -758,6 +758,31 @@ class RollTests(unittest.TestCase):
         app.undo()
         self.assertEqual(len({n.curve for n in app.tracks[app.selected].notes}),3)
 
+    def test_curve_editor_works_for_every_audio_track(self):
+        app = self.app
+        rise, fall = kurve.PRESETS["Lauter"], kurve.PRESETS["Leiser"]
+        sound = np.full((RATE,1),.2,np.float32)
+        for role in ("Beat","Gesang","Keyboard","Melodievorlage"):
+            with self.subTest(role=role):
+                lane = schnitt.split(Track(Asset(sound),role,role,RATE),(RATE//2,))
+                app.change([lane],0,((0,),None,0))
+                app.inspector()
+                self.assertEqual(app.curve_label.cget("text"),"Alle Blöcke dieser Spur")
+                app.curve_editor.presets[1].invoke()
+                self.assertEqual([c.curve for c in app.tracks[0].clips],[rise,rise])
+                second = app.tracks[0].clips[1]
+                app.region = (second.offset,second.end)
+                app.draw()
+                app.root.update_idletasks()
+                self.assertEqual(app.curve_label.cget("text"),"Nur der markierte Block")
+                app.curve_editor.presets[2].invoke()
+                self.assertEqual([c.curve for c in app.tracks[0].clips],[rise,fall])
+                app.undo()
+                self.assertEqual([c.curve for c in app.tracks[0].clips],[rise,rise])
+        app.change([replace(lane,role="Beat").with_clips(())],0,((0,),None,0))
+        app.inspector()
+        self.assertIsNone(app.curve_editor)
+
     def test_tempo_grid_and_recorded_audio(self):
         app = self.app
         self.roll.leave()

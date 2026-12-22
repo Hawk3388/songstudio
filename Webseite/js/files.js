@@ -231,7 +231,8 @@
       const clips = [];
       for (const part of parts) {
         const asset = await member(part.file);
-        const clip = { asset: asset.id, start: part.start, stop: part.stop, offset: part.offset, name: String(part.name || "") };
+        const clip = M.clipCurve({ asset: asset.id, start: part.start, stop: part.stop, offset: part.offset, name: String(part.name || "") },
+          part.curve == null ? [] : K.checked(part.curve));
         if (![clip.start, clip.stop, clip.offset].every(Number.isInteger) || clip.start < 0 || clip.stop <= clip.start ||
             clip.stop > asset.length || clip.offset < (clips.length ? M.clipEnd(clips[clips.length - 1]) : 0)) {
           throw new Error("Ungültige Clipposition im Projekt.");
@@ -288,7 +289,7 @@
       } else {
         for (const c of t.clips) {
           if (!members.has(c.asset)) members.set(c.asset, "spuren/" + members.size + ".wav");
-          entry.clips.push({ file: members.get(c.asset), start: c.start, stop: c.stop, offset: c.offset, name: c.name || "" });
+          entry.clips.push({ file: members.get(c.asset), start: c.start, stop: c.stop, offset: c.offset, name: c.name || "", ...(c.curve ? { curve: c.curve } : {}) });
         }
       }
       entries.push(entry);
@@ -299,7 +300,7 @@
     }
     // The horns, drums and slides are unknown to desktop 0.6.1 and older.
     // Volume curves are unknown to 0.7.0 and older.
-    const version = tracks.some(t => t.notes.some(n => n[4])) ? 11 : tracks.some(t => M.NEW_SOUNDS.includes(t.instrument)) ? 10 : sounds.size ? 9 : entries.some(e => e.blocks) ? 8 : tracks.some(t => t.instrument) ? 7 : 5;
+    const version = tracks.some(t => t.notes.some(n => n[4]) || t.clips.some(c => c.curve)) ? 11 : tracks.some(t => M.NEW_SOUNDS.includes(t.instrument)) ? 10 : sounds.size ? 9 : entries.some(e => e.blocks) ? 8 : tracks.some(t => t.instrument) ? 7 : 5;
     files.push({ name: "projekt.json", data: new TextEncoder().encode(JSON.stringify({ version, tracks: entries })) });
     return writeZip(files);
   }

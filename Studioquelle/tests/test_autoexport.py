@@ -155,3 +155,14 @@ class AutoexportTests(unittest.TestCase):
                             window = abs(mix[start-RATE//4:start+RATE//4, 0])
                             attack = np.flatnonzero(window > window.max()*.3)[0]
                             self.assertLessEqual(abs(attack-RATE//4), 2)
+            # The automix levels the voice, but must not even out the volume curve of a clip.
+            dest = Path(folder) / "Kurve.wav"
+            export_mix(dest, [*tracks[:3], replace(takes[1], clip_curve=((0,100),(60,0),(100,0)))], Mixer())
+            before, after = (sf.read(path)[0][:,0] for path in (Path(folder)/"Timing.wav", dest))
+            level = lambda x, second: np.sqrt(np.mean(x[round(second*RATE):round((second+.3)*RATE)]**2))
+            # Mastering turns the whole song up or down, so compare with the first take.
+            start, middle, end = (level(after, s)/level(before, s)/(level(after, 1.5)/level(before, 1.5))
+                                  for s in (4.02, 4.6, 5.6))
+            self.assertGreater(start, .6)
+            self.assertTrue(.05 < middle < .4, middle)
+            self.assertLess(end, .02)

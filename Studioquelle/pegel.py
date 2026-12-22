@@ -25,7 +25,7 @@ def backing(tracks, mix):
             end = min(clip.end,len(mix))
             if end <= clip.offset:
                 continue
-            audio = clip.asset.samples[clip.start:clip.start+end-clip.offset]
+            audio = t.shaped(clip.asset.samples[clip.start:clip.start+end-clip.offset], clip.offset)
             mix[clip.offset:end] += audio if gain == 1 else audio * gain
     return levels(mix) if instruments else np.empty(0)
 

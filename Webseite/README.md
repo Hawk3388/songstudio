@@ -10,7 +10,7 @@ Songstudio im Browser, ohne Installation. Die Oberfläche entspricht der Desktop
 - Mikrofon oder Keyboard aufnehmen. **Aufnehmen** legt eine neue Spur an und zeigt die Aufnahme live.
 - Schneiden wie in der Desktop-App: Bereich markieren, Strg+C, an die Zielstelle klicken, Strg+V. Dazu Ausschneiden, Teilen (Strg+I), Duplizieren (Strg+D), Löschen mit und ohne Lücke, Clips verschieben, Rückgängig.
 - Bass-, Melodie- und Drumspuren in der Piano-Roll mit allen Klängen der Desktop-App. Über **Eigener Klang …** wird ein kurzer Sound zum Instrument, das du auf allen Tasten spielst. Der Grundton wird erkannt und lässt sich einstellen. In der Übersicht liegen die Noten in Notenclips, die du wie Audioclips markierst, verschiebst, kopierst und teilst.
-- Lautstärkekurve über jede Note, für die ganze Spur, einen Block oder einzelne Noten.
+- Lautstärkekurve für jede Spur: über jeden Block einer Aufnahme oder über jede Note, für die ganze Spur, einen Block oder einzelne Noten.
 - Lautstärke, Stumm, Solo, Loop und Zoom.
 - Export als WAV (24 Bit). Die Melodievorlage kommt nicht in den Export.
 - `.songstudio`-Projekte öffnen und speichern, in beide Richtungen mit der Desktop-App. Desktop-Einstellungen wie Auto-Tune-Stärke, Hall oder Chor bleiben beim Speichern im Web erhalten.
@@ -35,7 +35,7 @@ Getestet mit Microsoft Edge (Chromium). Chrome sollte sich gleich verhalten, Fir
 
 | Datei | Inhalt |
 | --- | --- |
-| `js/kurve.js` | Lautstärkekurven der Noten und ihr Editor (wie `Studioquelle/kurve.py`) |
+| `js/kurve.js` | Lautstärkekurven der Noten und Blöcke und ihr Editor (wie `Studioquelle/kurve.py`) |
 | `js/model.js` | Spuren, Clips, Noten und alle Schnittoperationen (wie `Studioquelle/schnitt.py`) |
 | `js/files.js` | WAV, ZIP und das `.songstudio`-Format |
 | `js/engine.js` | Wiedergabe, Aufnahme und Export mit der Web-Audio-API |

@@ -1217,6 +1217,10 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
 
         dry = np.zeros(n, np.float32)
         wet = None
+        # Mit den Lautstärkekurven aus Songstudio. Abgestimmt wird an der Stimme ohne Kurven,
+        # sonst würde der Pegelabgleich sie wieder ausgleichen.
+        kurven = any(sp.get("volume") is not None for sp in spuren)
+        geformt, wet_geformt = np.zeros(n, np.float32), None
         spur_pegel = []  # (Hüllkurve, dB) für Spuren mit eigener Lautstärke
         for nr, sp in enumerate(spuren):
             user = sp["audio"]
@@ -1364,12 +1368,18 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
             d = np.pad(d, (0, n - len(d)))
             d = match_eq(d, ref_hier, o["klang_wie_original"])  # 2. Durchgang: Rest nach dem Kompressor
             dry += d
+            hoerbar = d
+            if kurven:
+                if sp.get("volume") is not None:
+                    hoerbar = d * sp["volume"][:n]
+                geformt += hoerbar
             if sp.get("hall") or sp.get("choir"):
                 fx = effekte.send(d, sp.get("hall", 0), sp.get("choir", 0))[:n]
-                if wet is None:
-                    wet = fx
-                else:
-                    wet += fx
+                wet = fx if wet is None else wet + fx
+                if kurven:
+                    if hoerbar is not d:
+                        fx = effekte.send(hoerbar, sp.get("hall", 0), sp.get("choir", 0))[:n]
+                    wet_geformt = fx if wet_geformt is None else wet_geformt + fx
             if sp.get("db"):
                 spur_pegel.append((uniform_filter1d(np.abs(d), int(0.3 * SR)), float(sp["db"])))
                 status(f"      Eigene Lautstärke für diese Spur: {sp['db']:+.1f} dB")
@@ -1390,6 +1400,8 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
                 status("      Keine sich wiederholende Hook-Silbe gefunden – nichts übersteuert.")
         if o["abschnitt_klang"] > 0:
             dry = abschnitt_eq(dry, ref, o["abschnitt_klang"])
+            if kurven:
+                geformt = abschnitt_eq(geformt, ref, o["abschnitt_klang"])
             status("      Klang Abschnitt für Abschnitt ans Original angeglichen")
         if zonen_m and o["melodie_klar"]:
             dry, anteil = klar_machen(dry, zonen_m)
@@ -1431,22 +1443,29 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
 
         progress(76, "Raum und Stereobreite")
         status("6/8  Raum (Hall/Delay) und Stereo-Breite ...")
-        bus = np.repeat(dry[:, None], 2, axis=1)
-        bus += doubler(dry, o["dopplung"])
-        bus += reverb(dry, o["hall"])
         if o["delay"] > 0:
             bpm = detect_bpm(inst_mono)
             status(f"      Tempo: {bpm:.0f} BPM")
-            bus += delay(dry, o["delay"], bpm)
-        if o["breite_wie_original"]:
-            bus, w_db = match_width(bus, ref2)
-            status(f"      Stereo-Breite wie im Original (Seitenanteil {w_db:.0f} dB = fast mono)")
 
-        if wet is not None:
-            bus += wet
+        def raum(stimme, effekt):
+            bus = np.repeat(stimme[:, None], 2, axis=1)
+            bus += doubler(stimme, o["dopplung"])
+            bus += reverb(stimme, o["hall"])
+            if o["delay"] > 0:
+                bus += delay(stimme, o["delay"], bpm)
+            if o["breite_wie_original"]:
+                bus, w_db = match_width(bus, ref2)
+                status(f"      Stereo-Breite wie im Original (Seitenanteil {w_db:.0f} dB = fast mono)")
+            if effekt is not None:
+                bus += effekt
+            return bus
+        bus = raum(dry, wet)
+        mono = bus.mean(axis=1)
+        if kurven:
+            dry, bus = geformt, raum(geformt, wet_geformt)
         progress(80, "Lautstärke abstimmen")
         status("7/8  Stimme und Beat ausbalancieren ...")
-        res = match_level(bus.mean(axis=1), ref, o["lautstaerke_verlauf"])
+        res = match_level(mono, ref, o["lautstaerke_verlauf"])
         extra = "" if not o["stimme_db"] else f", {o['stimme_db']:+.1f} dB extra"
         if res is not None:
             curve, g_mean, frac = res
@@ -1455,7 +1474,7 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
                    f"Verlauf angepasst{extra})")
         else:  # kaum gemeinsame Stellen -> Verhältnis Stimme/Beat wie im Original
             target = active_ratio_db(ref, inst_mono)
-            g = target - active_ratio_db(bus.mean(axis=1), inst_mono) + o["stimme_db"]
+            g = target - active_ratio_db(mono, inst_mono) + o["stimme_db"]
             curve = np.full(n, db(g), np.float32)
             status(f"      Stimme {target:+.1f} dB zum Beat (wie im Original){extra}")
         if ballern and o["ballern_db"]:

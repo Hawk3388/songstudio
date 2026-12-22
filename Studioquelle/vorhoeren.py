@@ -18,6 +18,7 @@ def add_track(mix, track, music=None):
         audio = clip.asset.samples[clip.start:clip.stop]
         if music is not None and track.balance and not track.dry and len(music):
             gain *= pegel.match(pegel.levels(audio), music, clip.offset)
+        audio = track.shaped(audio, clip.offset)
         mix[clip.offset:clip.end] += audio if gain == 1 else audio * gain
 
 

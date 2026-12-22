@@ -1,8 +1,9 @@
 "use strict";
 // Wiedergabe, Aufnahme und Export über die Web-Audio-API.
 (function (root) {
-  const M = root.SW.model, F = root.SW.files, S = root.SW.synth;
+  const M = root.SW.model, F = root.SW.files, S = root.SW.synth, K = root.SW.curve;
   const RATE = M.RATE;
+  const BLEND = Math.round(.005 * RATE);  // between the volumes of two joined clips
   const dbToGain = db => Math.pow(10, db / 20);
 
   const WORKLET = `
@@ -106,14 +107,38 @@ registerProcessor("songstudio-recorder", SongstudioRecorder);`;
           const rendered = await S.render(t);
           if (rendered) items.push({ buffer: rendered.buffer, at: rendered.at, from: 0, length: rendered.buffer.length });
         } else {
+          let before = null;
           for (const c of t.clips) {
             const asset = assets.get(c.asset);
-            if (asset) items.push({ buffer: this.bufferFor(asset), at: c.offset, from: c.start, length: c.stop - c.start });
+            // The volume at the end of a joined clip, for a step without a click.
+            const last = before && M.clipEnd(before) === c.offset ? K.level(before.curve)(1) : null;
+            if (asset) items.push({ buffer: this.bufferFor(asset), at: c.offset, from: c.start, length: c.stop - c.start, curve: c.curve, last });
+            before = c;
           }
         }
         out.push({ track: t, items });
       }
       return out;
+    }
+
+    /**
+     * Connect src with out. A volume curve runs from sample lo to hi of the item, starting at when.
+     * Returns the gain node, or null without a curve.
+     */
+    shape(ctx, src, out, item, lo, hi, when) {
+      const step = lo < BLEND && item.last != null && item.last !== K.level(item.curve)(0);
+      if (!(item.curve && item.curve.length) && !step) { src.connect(out); return null; }
+      const g = ctx.createGain(), gain = K.level(item.curve);
+      let from = lo;
+      if (step) {
+        const blend = Math.min(BLEND, item.length), target = gain(blend / item.length);
+        from = Math.min(hi, blend);
+        g.gain.setValueAtTime(item.last + (target - item.last) * lo / blend, when);
+        g.gain.linearRampToValueAtTime(item.last + (target - item.last) * from / blend, when + (from - lo) / RATE);
+      }
+      if (from < hi) g.gain.setValueCurveAtTime(K.gains(item.curve, from / item.length, hi / item.length), when + (from - lo) / RATE, (hi - from) / RATE);
+      src.connect(g).connect(out);
+      return g;
     }
 
     async prepare(tracks) {
@@ -176,9 +201,10 @@ registerProcessor("songstudio-recorder", SongstudioRecorder);`;
           if (lo >= hi) continue;
           const src = this.ctx.createBufferSource();
           src.buffer = item.buffer;
-          src.connect(out);
-          src.start(when + (lo - from) / RATE, (item.from + lo - item.at) / RATE, (hi - lo) / RATE);
-          src.onended = () => this.sources.delete(src);
+          const start = when + (lo - from) / RATE;
+          const curve = this.shape(this.ctx, src, out, item, lo - item.at, hi - item.at, start);
+          src.start(start, (item.from + lo - item.at) / RATE, (hi - lo) / RATE);
+          src.onended = () => { this.sources.delete(src); if (curve) curve.disconnect(); };
           this.sources.add(src);
         }
       }
@@ -411,7 +437,7 @@ registerProcessor("songstudio-recorder", SongstudioRecorder);`;
         for (const item of items) {
           const src = ctx.createBufferSource();
           src.buffer = item.buffer;
-          src.connect(g);
+          this.shape(ctx, src, g, item, 0, item.length, item.at / RATE);
           src.start(item.at / RATE, item.from / RATE, item.length / RATE);
         }
       }

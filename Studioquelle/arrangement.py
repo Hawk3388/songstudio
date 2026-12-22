@@ -6,6 +6,7 @@ import tkinter as tk
 
 import numpy as np
 
+import kurve
 import schnitt
 from instrumente import BASSES
 from mischpult import RATE
@@ -378,6 +379,9 @@ class Arrangement:
         length = end-start
         n = max(1,min(length, math.ceil(b-a)))
         bounds = np.linspace(source,source+length,n+1,dtype=np.int64)
+        # The waveform shows the volume curve, as you will hear it.
+        def louder(at):
+            return kurve.level(clip.curve,(at-clip.start)/(clip.stop-clip.start))[:,None]
         wave_top = y+HEADER_BOTTOM
         band = (bottom-wave_top)/t.channels
         mids = [wave_top+(i+.5)*band for i in range(t.channels)]
@@ -386,6 +390,8 @@ class Arrangement:
         if length <= n*2:
             # At sample zoom show the actual signed waveform (both channels if stereo).
             samples = clip.asset.samples[source:source+length]
+            if clip.curve:
+                samples = samples*louder(np.arange(source,source+length))
             xs = np.linspace(a,b,len(samples),endpoint=False)
             for i,mid in enumerate(mids):
                 channel = samples[:,min(i,samples.shape[1]-1)]
@@ -404,6 +410,8 @@ class Arrangement:
         else:
             samples = clip.asset.samples[source:source+length]
             amp = np.maximum.reduceat(np.abs(samples),bounds[:-1]-source,axis=0)
+        if clip.curve:
+            amp = amp*louder((bounds[:-1]+bounds[1:])/2)
         xs = np.linspace(a,b,n)
         for i,mid in enumerate(mids):
             channel = amp[:,min(i,amp.shape[1]-1)]

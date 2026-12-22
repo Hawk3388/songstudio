@@ -38,11 +38,14 @@ Bei den Synthesizerklängen öffnen Brillanz und Anschlag das Filter: Höhere We
 
 ### Lautstärkekurve
 
-Jede Note kann ihre Lautstärke über ihre Länge verändern, zum Beispiel gleichmäßig lauter werden. Die Kurve findest du rechts in den Einstellungen der Notenspur. Anfangs ist sie eine gerade Linie bei voller Lautstärke. Ziehe einen Punkt, klicke für einen neuen Punkt ins Feld und lösche ihn mit Rechtsklick. Fertige Formen sind **Gerade**, **Lauter**, **Leiser**, **Bogen**, **Welle** und **Pumpen**.
+Auf jeder Spur kannst du die Lautstärke über die Zeit verändern, zum Beispiel gleichmäßig lauter werden lassen. Das geht mit Beat, Gesang, Keyboard, Melodievorlage und Notenspuren. Die Kurve findest du rechts in den Einstellungen der Spur, beim Gesang unter **Stimme**. Anfangs ist sie eine gerade Linie bei voller Lautstärke. Ziehe einen Punkt, klicke für einen neuen Punkt ins Feld und lösche ihn mit Rechtsklick. Fertige Formen sind **Gerade**, **Lauter**, **Leiser**, **Bogen**, **Welle** und **Pumpen**.
 
-- Hast du einen Block in der Übersicht markiert, gilt die Kurve nur für seine Noten. Ohne Markierung gilt sie für alle Blöcke der Spur.
+- Hast du einen Block in der Übersicht markiert, gilt die Kurve nur für ihn. Ohne Markierung gilt sie für alle Blöcke der Spur.
+- Bei Aufnahmen und Audiodateien läuft sie einmal über den ganzen Block. Teile ihn mit **Strg+I**, wenn nur ein Abschnitt eine eigene Kurve bekommen soll. Die Wellenform zeigt, wie laut der Block an jeder Stelle ist.
+- Beim Gesang wirkt sie nach Auto-Tune und Pegelanpassung. Der Hall wird mit der Stimme leiser und lauter, auch im Automix.
+- Bei Notenspuren läuft sie über jede einzelne Note.
 - In der Piano-Roll öffnest du sie mit **Kurve**. Dort gilt sie für die markierten Noten, sonst für die nächsten neuen. Die Form siehst du auch in den Noten selbst.
-- Die Kurve läuft bei jeder Note von vorn bis hinten, bei langen Noten also langsamer. Anschwellen hörst du am besten bei gehaltenen Klängen wie Fläche, Bläser und Bass. Pluck, E-Piano und Drums klingen von selbst aus und lassen sich nur begrenzt anheben.
+- Bei langen Noten verläuft sie langsamer als bei kurzen. Anschwellen hörst du am besten bei gehaltenen Klängen wie Fläche, Bläser und Bass. Pluck, E-Piano und Drums klingen von selbst aus und lassen sich nur begrenzt anheben.
 
 Projekte mit Kurven lassen sich mit Version 0.7.0 und älter nicht öffnen.
 
