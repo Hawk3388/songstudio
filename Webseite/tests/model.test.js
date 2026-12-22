@@ -171,3 +171,23 @@ test("own sound is trimmed, tuned and saved as version 9", async () => {
   assert.deepStrictEqual(back.notes, own.notes);
   assert.strictEqual(loaded.tracks[2].sample, null);
 });
+
+test("volume curves match the desktop, follow cuts and are saved as version 11", async () => {
+  const K = require("../js/kurve.js");
+  const curve = [[0, 0], [30, 80], [55, 40], [100, 100]];
+  // Values from Studioquelle/kurve.py.
+  const desktop = [0.0, 32.59259259, 65.18518519, 80.0, 65.92, 44.16, 41.39917695, 51.11111111, 66.74897119, 84.36213992, 100.0];
+  desktop.forEach((v, i) => assert.ok(Math.abs(K.shape(curve)(i * 10) - v) < 1e-6, `${i}: ${K.shape(curve)(i * 10)} != ${v}`));
+  assert.deepStrictEqual(K.checked([[0, 100], [50, 100], [100, 100]]), []);
+  assert.throws(() => K.checked([[0, 0], [50, 101], [100, 0]]));
+  const rise = K.PRESETS.Lauter;
+  const lane = M.withContent(M.makeTrack({ name: "N", role: "Keyboard", instrument: "Fläche" }), [], [[0, 2000, 60, 96, rise], [2000, 3000, 62, 96]]);
+  assert.deepStrictEqual(M.split(lane, [1000]).notes.map(n => n[4]), [[[0, 0], [100, 50]], [[0, 50], [100, 100]], undefined]);
+  assert.deepStrictEqual(M.shiftTrack(lane, 500).notes[0], [500, 2500, 60, 96, rise]);
+  assert.deepStrictEqual(M.retimeTrack(lane, 60).notes[0], [0, 4000, 60, 96, rise]);
+  const parts = F.saveSongstudio([lane], new Map());
+  const data = Buffer.concat(parts.map(p => Buffer.from(p.buffer, p.byteOffset, p.byteLength)));
+  assert.ok(data.includes('"version":11'));
+  const back = await F.loadSongstudio(data.buffer.slice(data.byteOffset, data.byteOffset + data.length), () => { throw new Error("resample"); });
+  assert.deepStrictEqual(back.tracks[0].notes, lane.notes);
+});

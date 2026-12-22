@@ -2,16 +2,17 @@
 // Projektmodell und Schnittoperationen. Clips verweisen auf unveränderte Aufnahmen,
 // genau wie in Studioquelle/schnitt.py. Alle Positionen sind Samples bei 44,1 kHz.
 (function (root) {
+  const K = root.SW && root.SW.curve ? root.SW.curve : require("./kurve.js");
   const RATE = 44100;
   const ROLES = ["Beat", "Gesang", "Keyboard", "Melodievorlage"];
   // Same sounds as Studioquelle/instrumente.py. OLD_SOUNDS only play in older projects.
   const LOW_SOUNDS = ["808", "808 Slide", "Bass"];
   const MELODIES = ["E-Piano", "Gitarre", "Pluck", "Fläche", "Bläser"];
-  const DRUMS = ["Kick", "Clap", "Hi-Hat", "Hi-Hat offen", "Crash", "Riser"];
+  const DRUMS = ["Kick", "Clap", "Hi-Hat", "Hi-Hat offen", "Crash"];
   const SOUNDS = LOW_SOUNDS.concat(MELODIES, DRUMS);
-  const OLD_SOUNDS = ["E-Bass", "Pick-Bass", "Wurli"];
+  const OLD_SOUNDS = ["E-Bass", "Pick-Bass", "Wurli", "Riser"];
   const BASSES = LOW_SOUNDS.concat(["E-Bass", "Pick-Bass"]);
-  const NEW_SOUNDS = ["808 Slide", "Bläser"].concat(DRUMS);
+  const NEW_SOUNDS = ["808 Slide", "Bläser", "Riser"].concat(DRUMS);
   // An imported snippet played at any pitch, as in Studioquelle/instrumente.py.
   // The track keeps it as sample: {asset, root, cents, name}.
   const CUSTOM = "Eigener Klang";
@@ -139,12 +140,23 @@
     return out;
   }
 
-  /** Notes are [start, end, pitch, velocity]. They are cut at the range edges like clips. */
+  /** The same note with another volume curve. A straight one is not stored. */
+  function withCurve(note, curve) {
+    return curve && curve.length ? [...note.slice(0, 4), curve] : note.slice(0, 4);
+  }
+
+  /** Part of a note. Its volume curve continues where the cut is. */
+  function noteCut(note, from, to, shift = 0) {
+    const length = note[1] - note[0];
+    return withCurve([from + shift, to + shift, note[2], note[3]], K.section(note[4], (from - note[0]) / length, (to - note[0]) / length));
+  }
+
+  /** Notes are [start, end, pitch, velocity, curve?]. They are cut at the range edges like clips. */
   function noteSection(notes, left, right, shift = 0) {
     const out = [];
-    for (const [s, e, p, v] of notes) {
-      const lo = Math.max(left, s), hi = right == null ? e : Math.min(right, e);
-      if (lo < hi) out.push([lo + shift, hi + shift, p, v]);
+    for (const n of notes) {
+      const lo = Math.max(left, n[0]), hi = right == null ? n[1] : Math.min(right, n[1]);
+      if (lo < hi) out.push(noteCut(n, lo, hi, shift));
     }
     return out;
   }
@@ -215,7 +227,7 @@
       .concat((insert ? insert.clips : []).map(c => Object.assign({}, c, { offset: c.offset + left })))
       .concat(section(track.clips, right, null, shift));
     const notes = noteSection(track.notes, 0, left)
-      .concat((insert ? insert.notes : []).map(n => [n[0] + left, n[1] + left, n[2], n[3]]))
+      .concat((insert ? insert.notes : []).map(n => [n[0] + left, n[1] + left, ...n.slice(2)]))
       .concat(noteSection(track.notes, right, null, shift));
     return withContent(track, clips, notes);
   }
@@ -231,7 +243,7 @@
     for (const n of track.notes) {
       const cuts = positions.filter(p => n[0] < p && p < n[1]).sort((a, b) => a - b);
       const bounds = [n[0]].concat(cuts, [n[1]]);
-      for (let i = 0; i + 1 < bounds.length; i++) notes.push([bounds[i], bounds[i + 1], n[2], n[3]]);
+      for (let i = 0; i + 1 < bounds.length; i++) notes.push(noteCut(n, bounds[i], bounds[i + 1]));
     }
     return withContent(track, clips, notes);
   }
@@ -250,7 +262,7 @@
     clips[index] = Object.assign({}, c, { offset });
     // The notes of a note clip travel with it.
     const lo = c.offset, hi = clipEnd(c), delta = offset - c.offset;
-    const notes = track.notes.map(n => (n[0] >= lo && n[0] < hi ? [n[0] + delta, n[1] + delta, n[2], n[3]] : n));
+    const notes = track.notes.map(n => (n[0] >= lo && n[0] < hi ? [n[0] + delta, n[1] + delta, ...n.slice(2)] : n));
     return withContent(track, clips, notes);
   }
 
@@ -259,7 +271,7 @@
     if (first === Infinity) return track;
     delta = Math.round(Math.max(-first, delta));
     return withContent(track, track.clips.map(c => Object.assign({}, c, { offset: c.offset + delta })),
-      track.notes.map(n => [n[0] + delta, n[1] + delta, n[2], n[3]]));
+      track.notes.map(n => [n[0] + delta, n[1] + delta, ...n.slice(2)]));
   }
 
   function paste(tracks, rows, left, right, clipboard) {
@@ -319,9 +331,9 @@
 
   /** Keep every boundary on the grid of the new tempo. */
   function retime(notes, oldBpm, newBpm) {
-    return notes.map(([s, e, p, v]) => {
+    return notes.map(([s, e, ...rest]) => {
       const start = Math.round(s * oldBpm / newBpm);
-      return [start, Math.max(start + 1, Math.round(e * oldBpm / newBpm)), p, v];
+      return [start, Math.max(start + 1, Math.round(e * oldBpm / newBpm)), ...rest];
     });
   }
 
@@ -341,7 +353,7 @@
   const api = {
     RATE, ROLES, LOW_SOUNDS, BASSES, MELODIES, DRUMS, SOUNDS, OLD_SOUNDS, NEW_SOUNDS, CUSTOM, SAMPLE_SECONDS, DEFAULT_TIMBRE, LOW, HIGH, uid, noteName, makeTrack, clipEnd,
     assetIds, detectRoot, prepareSample,
-    section, noteSection, copyRange, splice, split, trim, moveClip, shiftTrack, paste, trackEnd,
+    section, noteSection, withCurve, copyRange, splice, split, trim, moveClip, shiftTrack, paste, trackEnd,
     trackStart, duration, edges, retime, sameContent, audible, withContent, noteBlocks, retimeTrack, barOf,
   };
   root.SW = root.SW || {};

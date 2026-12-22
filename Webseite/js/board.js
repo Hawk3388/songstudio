@@ -168,6 +168,7 @@
 
     draw() {
       const app = this.app;
+      app.refreshCurve();
       this.resize();
       const c = this.ctx, width = this.width(), height = this.height();
       c.clearRect(0, 0, width, height);

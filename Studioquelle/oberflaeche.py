@@ -5,6 +5,8 @@ import sys
 import tkinter as tk
 from tkinter import font, ttk
 
+import kurve
+
 BG, PAPER, INK, SOFT = "#10131c", "#191e2b", "#f0f4fc", "#a4b1ca"
 DARK, GRID, LIGHT, ACCENT = "#111621", "#232b3e", "#d4dff2", "#62e2c2"
 SUB, FIELD, EDGE = "#161b28", "#293247", "#30394e"
@@ -417,6 +419,113 @@ def button(parent,text,action,bg=FIELD,fg=INK,icon=None):
     if icon:
         w.image=icon
     return w
+
+
+class CurveEditor(tk.Frame):
+    """Draw how the volume runs over a note. Hands every finished change to action(curve)."""
+    PAD = 9
+
+    def __init__(self, parent, action, height=104, wide=False):
+        super().__init__(parent,bg=parent["bg"])
+        self.action = action
+        self.points, self.mixed, self.active, self.held = kurve.STRAIGHT, False, True, None
+        self.canvas = c = tk.Canvas(self,height=height,width=200,bg=DARK,highlightthickness=1,
+                                    highlightbackground=EDGE,cursor="hand2")
+        c.pack(side="left" if wide else "top",fill="x",expand=wide)
+        row = tk.Frame(self,bg=self["bg"])
+        row.pack(side="left" if wide else "top",fill="x",pady=0 if wide else (6,0),
+                 padx=(12,0) if wide else 0)
+        self.presets = []
+        for i,(name,curve) in enumerate(kurve.PRESETS.items()):
+            b = button(row,name,lambda v=curve:self.action(v),FIELD,LIGHT)
+            b.configure(padding=(4,3))
+            b.grid(row=i//3,column=i%3,sticky="ew",padx=(0 if i%3==0 else 4,0),pady=(0,4))
+            row.columnconfigure(i%3,weight=1,uniform="preset")
+            self.presets.append(b)
+        c.bind("<Configure>",lambda _:self.draw())
+        c.bind("<Button-1>",self.press)
+        c.bind("<B1-Motion>",self.move)
+        c.bind("<ButtonRelease-1>",self.release)
+        c.bind("<Button-3>",self.remove)
+
+    def show(self, curve, mixed=False, active=True):
+        """mixed: the notes have different curves. The first change gives all the same one."""
+        if self.held is not None:
+            return
+        self.points, self.mixed, self.active = curve or kurve.STRAIGHT, mixed, active
+        for b in self.presets:
+            b.config(state="normal" if active else "disabled")
+        self.draw()
+
+    def place_of(self, point):
+        w,h,p = self.canvas.winfo_width(),self.canvas.winfo_height(),self.PAD
+        return p+(w-2*p)*point[0]/100, h-p-(h-2*p)*point[1]/100
+
+    def value_at(self, e):
+        w,h,p = self.canvas.winfo_width(),self.canvas.winfo_height(),self.PAD
+        return tuple(max(0,min(100,round(100*v))) for v in ((e.x-p)/max(1,w-2*p),(h-p-e.y)/max(1,h-2*p)))
+
+    def near(self, e):
+        spots = [(math.hypot(x-e.x,y-e.y),i) for i,(x,y) in enumerate(map(self.place_of,self.points))]
+        distance,i = min(spots)
+        return i if distance <= 12 else None
+
+    def draw(self):
+        c = self.canvas
+        c.delete("all")
+        w,h,p = c.winfo_width(),c.winfo_height(),self.PAD
+        if w < 30:
+            return
+        for k in range(5):
+            x,y = p+(w-2*p)*k/4, p+(h-2*p)*k/4
+            c.create_line(x,p,x,h-p,fill=GRID)
+            c.create_line(p,y,w-p,y,fill=GRID)
+        if not self.active or self.mixed and self.held is None:
+            c.create_line(p,p,w-p,p,fill=SOFT,width=2,dash=(4,4))
+            c.create_text(w/2,h/2,text="Verschiedene Kurven" if self.active else "Keine Noten",fill=SOFT,
+                          font=("Segoe UI",9))
+            return
+        n = max(2,(w-2*p)//3)
+        at = [100*i/n for i in range(n+1)]
+        line = [self.place_of(point) for point in zip(at,kurve.values(self.points,at))]
+        c.create_polygon([(p,h-p)]+line+[(w-p,h-p)],fill="#1f4d45",outline="")
+        c.create_line(line,fill=ACCENT,width=2)
+        for x,y in map(self.place_of,self.points):
+            c.create_oval(x-5,y-5,x+5,y+5,fill=INK,outline=DARK)
+
+    def press(self, e):
+        if not self.active:
+            return
+        if self.mixed:
+            self.points = kurve.STRAIGHT
+        self.held = self.near(e)
+        if self.held is None and len(self.points) < kurve.MAX_POINTS:
+            x,y = self.value_at(e)
+            if 0 < x < 100 and x not in [q[0] for q in self.points]:
+                self.points = tuple(sorted(self.points+((x,y),)))
+                self.held = self.points.index((x,y))
+        self.draw()
+
+    def move(self, e):
+        if self.held is None:
+            return
+        i,points = self.held,list(self.points)
+        x,y = self.value_at(e)
+        # The ends stay at the edges, the others between their neighbours.
+        x = points[i][0] if i in (0,len(points)-1) else max(points[i-1][0]+1,min(points[i+1][0]-1,x))
+        points[i] = (x,y)
+        self.points = tuple(points)
+        self.draw()
+
+    def release(self, _):
+        if self.held is not None:
+            self.held = None
+            self.action(kurve.checked(self.points))
+
+    def remove(self, e):
+        i = self.near(e) if self.active and not self.mixed and self.held is None else None
+        if i not in (None,0,len(self.points)-1):
+            self.action(kurve.checked(self.points[:i]+self.points[i+1:]))
 
 
 def rule(parent,vertical=False):

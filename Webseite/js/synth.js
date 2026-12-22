@@ -492,7 +492,14 @@
     src.stop(end + rel);
   }
 
-  function voice(ctx, out, sound, pitch, when, seconds, vel, timbre, sample = null) {
+  function voice(ctx, out, sound, pitch, when, seconds, vel, timbre, sample = null, curve = null) {
+    if (curve && curve.length) {
+      // The volume runs along the note. The release keeps the last value.
+      const g = ctx.createGain();
+      g.gain.setValueCurveAtTime(root.SW.curve.gains(curve), when, Math.max(.02, seconds));
+      g.connect(out);
+      out = g;
+    }
     if (sound === M.CUSTOM) {
       sampled(ctx, out, sample, pitch, when, when + Math.max(.02, seconds), vel, timbre, release(sound, timbre));
       return;
@@ -550,8 +557,8 @@
     const length = Math.ceil(last - at + tail * RATE);
     const ctx = new OfflineAudioContext(2, length, RATE);
     const input = bus(ctx, ctx.destination, track.timbre);
-    for (const [s, e, p, v] of track.notes) {
-      voice(ctx, input, track.instrument, p, (s - at) / RATE, (e - s) / RATE, v, track.timbre, track.sample);
+    for (const [s, e, p, v, curve] of track.notes) {
+      voice(ctx, input, track.instrument, p, (s - at) / RATE, (e - s) / RATE, v, track.timbre, track.sample, curve);
     }
     const job = ctx.startRendering().then(buffer => ({ buffer, at }));
     renders.set(key, job);
@@ -559,9 +566,9 @@
     return job;
   }
 
-  function preview(ctx, destination, sound, pitch, vel, timbre, seconds = .45, sample = null) {
+  function preview(ctx, destination, sound, pitch, vel, timbre, seconds = .45, sample = null, curve = null) {
     const input = bus(ctx, destination, timbre);
-    voice(ctx, input, sound, pitch, ctx.currentTime + .01, seconds, vel, timbre, sample);
+    voice(ctx, input, sound, pitch, ctx.currentTime + .01, seconds, vel, timbre, sample, curve);
   }
 
   /** The app tells the synth where imported sounds live: id => asset. */

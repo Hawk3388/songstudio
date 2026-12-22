@@ -8,12 +8,13 @@ import numpy as np
 import sounddevice as sd
 
 from arrangement import timestamp
+import kurve
 import schnitt
 from instrumente import BASSES, CUSTOM, DEFAULT_TIMBRE, HIGH, LOW, Note, SOUNDS, name, synthesize
 
 LOAD_SOUND = "Klang laden …"
 from mischpult import RATE
-from oberflaeche import BG, PAPER, INK, SOFT, DARK, LIGHT, ACCENT, SUB, FIELD, button, label, rule
+from oberflaeche import BG, PAPER, INK, SOFT, DARK, LIGHT, ACCENT, SUB, FIELD, CurveEditor, button, label, rule
 from transport import audio_rate, output_audio
 
 KEY, RULER, ROW = 90, 38, 22
@@ -36,6 +37,9 @@ class PianoRoll(tk.Frame):
         self.beat_px = 76
         self.division = 2
         self.velocity = 96
+        # Like the velocity, the curve applies to marked and to new notes.
+        curves = {n.curve for n in studio.tracks[index].notes}
+        self.curve = curves.pop() if len(curves)==1 else ()
         self.top = None
         self.start = max(0, int(studio.cursor/self.beat)//4*4)
         self.preview_device = None
@@ -106,6 +110,21 @@ class PianoRoll(tk.Frame):
         self.shape.pack(side="left",padx=(0,16))
         self.shape.configure(padding=(6,3))
         self.controls = controls
+        self.bend = button(controls,"Kurve",self.toggle_curve,FIELD,INK)
+        self.bend.pack(side="left",padx=(0,16))
+        self.bend.configure(padding=(8,3))
+        self.curve_panel = tk.Frame(self,bg=PAPER,padx=16,pady=8)
+        text = tk.Frame(self.curve_panel,bg=PAPER)
+        text.pack(side="left",padx=(0,16),anchor="n")
+        label(text,"Lautstärkekurve",10,INK,True).pack(anchor="w")
+        self.curve_label = label(text,"",10,ACCENT)
+        self.curve_label.config(width=24)
+        self.curve_label.pack(anchor="w",pady=(3,5))
+        help_text = label(text,"Punkt ziehen, Klick setzt neuen,\nRechtsklick löscht ihn.",9,SOFT)
+        help_text.config(justify="left")
+        help_text.pack(anchor="w")
+        self.curve_editor = CurveEditor(self.curve_panel,self.set_curve,86,True)
+        self.curve_editor.pack(side="left",fill="x",expand=True)
         self.panel = tk.Frame(self,bg=PAPER,padx=12,pady=8)
         self.knobs = []
         for i, caption in enumerate(("Brillanz","Ausklang","Raum","Anschlag")):
@@ -191,6 +210,32 @@ class PianoRoll(tk.Frame):
             self.panel.pack(after=self.controls,fill="x")
         self.canvas.focus_set()
 
+    def toggle_curve(self):
+        if self.curve_panel.winfo_manager():
+            self.curve_panel.pack_forget()
+        else:
+            self.curve_panel.pack(before=self.vbar,fill="x")
+            self.show_curve()
+        self.canvas.focus_set()
+
+    def show_curve(self):
+        if not self.curve_panel.winfo_manager():
+            return
+        count = len(self.selection)
+        curves = {n.curve for n in self.selection} or {self.curve}
+        self.curve_label.config(text="1 markierte Note" if count==1 else f"{count} markierte Noten" if count else "Nächste neue Noten")
+        self.curve_editor.show(next(iter(curves)) if len(curves)==1 else (),len(curves)>1)
+
+    def set_curve(self, curve):
+        self.curve = curve
+        if self.selection:
+            self.replace_selection({replace(n,curve=curve) for n in self.selection})
+        else:
+            self.show_curve()
+            self.hint.config(text="Die Kurve gilt für neue Noten   ·   Markiere Noten, um ihre Kurve zu ändern   ·   Strg+A markiert alle")
+        self.hear(self.centre_pitch())
+        self.canvas.focus_set()
+
     def refresh_controls(self):
         for draw,v in zip(self.knobs,self.track.timbre+(self.velocity,)):
             draw(v)
@@ -219,6 +264,7 @@ class PianoRoll(tk.Frame):
         self.selection.intersection_update(self.notes)
         if len(self.selection)==1:
             self.velocity = next(iter(self.selection)).velocity
+            self.curve = next(iter(self.selection)).curve
         self.refresh_controls()
         self.draw()
 
@@ -271,7 +317,9 @@ class PianoRoll(tk.Frame):
                 length = max(round(.1*RATE), min(2*RATE, round(played)))
             elif self.track.instrument in ("Riser","808 Slide"):
                 length = 2*RATE if self.track.instrument=="Riser" else RATE  # time to climb
-            note = Note(0,length,pitch,self.velocity)
+            if self.curve:
+                length = max(length,RATE)  # long enough to hear it move
+            note = Note(0,length,pitch,self.velocity,self.curve)
             data = synthesize(self.track.voice,(note,),self.track.timbre)
             if data.shape[1]==1:
                 data = np.repeat(data,2,axis=1)
@@ -515,7 +563,7 @@ class PianoRoll(tk.Frame):
             start = self.frame(e.x)
             step = self.beat/self.division
             end = round((round(start/step)+1)*step)
-            n = Note(start,end,pitch,self.velocity)
+            n = Note(start,end,pitch,self.velocity,self.curve)
             self.selection.clear()
             mode = "new"
         else:
@@ -525,7 +573,7 @@ class PianoRoll(tk.Frame):
                 return
             if n not in self.selection:
                 self.selection = {n}
-            self.velocity = n.velocity
+            self.velocity, self.curve = n.velocity, n.curve
             self.refresh_controls()
             mode = self.edge(n,e.x)
         self.drag = (mode,n,e.x,pitch)
@@ -548,7 +596,7 @@ class PianoRoll(tk.Frame):
             end = start+n.end-n.start
             if dx and abs(n.end-round(n.end/step)*step)<1:
                 end = max(start+1,round((round(n.end/step)+dx)*step))
-            return Note(start,end,n.pitch+dy,n.velocity)
+            return replace(n,start=start,end=end,pitch=n.pitch+dy)
         return {shifted(n) for n in self.selection}
 
     def move(self, e):
@@ -596,7 +644,7 @@ class PianoRoll(tk.Frame):
             self.move(e)
             self.drag = None
             if self.selection:
-                self.velocity = min(self.selection).velocity
+                self.velocity, self.curve = min(self.selection).velocity, min(self.selection).curve
                 self.refresh_controls()
                 count = len(self.selection)
                 self.hint.config(text=f"{count} {'Note' if count==1 else 'Noten'} markiert   ·   Eine davon ziehen oder Pfeiltasten verschiebt alle"
@@ -784,6 +832,7 @@ class PianoRoll(tk.Frame):
         if self.app.region:
             a,b = self.app.region
             c.create_rectangle(max(KEY,self.x(a)),RULER-5,max(KEY,self.x(b)),RULER,fill=ACCENT,outline="")
+        self.show_curve()
         moving = self.drag and self.drag[0] not in ("ruler","box")
         for n in self.ghosts:
             self.bar(n,width,height,ghost=True)
@@ -805,9 +854,21 @@ class PianoRoll(tk.Frame):
         color = "#3b4a66" if ghost else "#8ecbff" if selected else ACCENT
         if not selected and not ghost and self.track.instrument in BASSES:
             color="#b9a2ff"
-        c.create_rectangle(a+1,y+2,max(a+3,b-1),y+ROW-2,fill=color,outline=INK if selected else "")
+        shaped = n.curve and not ghost and b-a > 6
+        c.create_rectangle(a+1,y+2,max(a+3,b-1),y+ROW-2,outline=INK if selected else "",
+                           fill={ACCENT:"#24574e","#b9a2ff":"#483f6b"}.get(color,"#35587a") if shaped else color)
+        ink = BG
+        if shaped:
+            # The bright part of the tile is its volume over time.
+            whole = self.x(n.end)-self.x(n.start)
+            xs = [a+1+(b-a-2)*k/24 for k in range(25)]
+            heights = kurve.values(n.curve,[100*(x-self.x(n.start))/whole for x in xs])
+            low, tall = y+ROW-2, ROW-4
+            c.create_polygon([(a+1,low)]+[(x,low-tall*v/100) for x,v in zip(xs,heights)]+[(b-1,low)],
+                             fill=color,outline="")
+            ink = BG if heights[min(24,round(24*16/(b-a)))] > 60 else INK
         if b-a>35 and not ghost:
-            c.create_text(a+6,y+ROW/2,anchor="w",text=name(n.pitch),font=("Segoe UI",8,"bold"),fill=BG)
+            c.create_text(a+6,y+ROW/2,anchor="w",text=name(n.pitch),font=("Segoe UI",8,"bold"),fill=ink)
         if b-a>15 and not ghost:
             c.create_line(b-5,y+7,b-5,y+ROW-7,fill="#345570")
             if self.panel.winfo_manager():

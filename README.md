@@ -30,11 +30,21 @@ Die Klangauswahl enthält das, was man für einen kompletten Song braucht:
 
 - **Bass:** **808** beginnt mit einem kurzen Tonhöhenabfall und klingt danach langsam aus. **808 Slide** gleitet in der Mitte der Note eine Oktave nach oben. **Bass** ist ein runder, gehaltener Synthbass.
 - **Melodie:** **E-Piano**, **Gitarre**, **Pluck** (kurzer, breiter Synthesizerton), **Fläche** (schwillt an, für lange Akkorde) und **Bläser** (rutschen kurz in den Ton, für Riffs).
-- **Drums und Effekte:** **Kick**, **Clap**, **Hi-Hat**, **Hi-Hat offen** und **Crash** klingen immer ganz aus, egal wie kurz die Note ist. In Originalhöhe spielen sie auf C4. Der **Riser** steigt genau bis zum Ende der Note an, zum Beispiel über vier Takte vor einem Drop. Lege für jeden Schlagzeugklang eine eigene Spur an, über **Spur hinzufügen → Drums**.
+- **Drums und Effekte:** **Kick**, **Clap**, **Hi-Hat**, **Hi-Hat offen** und **Crash** klingen immer ganz aus, egal wie kurz die Note ist. In Originalhöhe spielen sie auf C4. Lege für jeden Schlagzeugklang eine eigene Spur an, über **Spur hinzufügen → Drums**.
 
-E-Bass, Pick-Bass und Wurli stehen nicht mehr in der Auswahl. Ältere Projekte spielen sie unverändert. Projekte mit 808 Slide, Bläser oder einem Klang aus Drums und Effekte lassen sich mit Version 0.6.1 und älter nicht öffnen.
+E-Bass, Pick-Bass, Wurli und Riser stehen nicht mehr in der Auswahl. Ältere Projekte spielen sie unverändert. Projekte mit 808 Slide, Bläser oder einem Klang aus Drums und Effekte lassen sich mit Version 0.6.1 und älter nicht öffnen.
 
-Bei den Synthesizerklängen öffnen Brillanz und Anschlag das Filter: Höhere Werte klingen heller und schärfer. Über **Formen** regelst du Brillanz, Ausklang und Raum pro Spur. **Anschlag** bestimmt die Stärke der ausgewählten und der nächsten Noten. Beim E-Piano wechseln je nach Anschlag die Aufnahmen. Beginne für eine ruhigere Melodie mit „Leise“ und betone einzelne Noten mit „Normal“ oder „Kräftig“.
+Bei den Synthesizerklängen öffnen Brillanz und Anschlag das Filter: Höhere Werte klingen heller und schärfer. Beim E-Piano wechseln je nach Anschlag die Aufnahmen. Über **Formen** regelst du Brillanz, Ausklang und Raum pro Spur. **Anschlag** bestimmt die Stärke der ausgewählten und der nächsten Noten. Beginne für eine ruhigere Melodie mit „Leise“ und betone einzelne Noten mit „Normal“ oder „Kräftig“.
+
+### Lautstärkekurve
+
+Jede Note kann ihre Lautstärke über ihre Länge verändern, zum Beispiel gleichmäßig lauter werden. Die Kurve findest du rechts in den Einstellungen der Notenspur. Anfangs ist sie eine gerade Linie bei voller Lautstärke. Ziehe einen Punkt, klicke für einen neuen Punkt ins Feld und lösche ihn mit Rechtsklick. Fertige Formen sind **Gerade**, **Lauter**, **Leiser**, **Bogen**, **Welle** und **Pumpen**.
+
+- Hast du einen Block in der Übersicht markiert, gilt die Kurve nur für seine Noten. Ohne Markierung gilt sie für alle Blöcke der Spur.
+- In der Piano-Roll öffnest du sie mit **Kurve**. Dort gilt sie für die markierten Noten, sonst für die nächsten neuen. Die Form siehst du auch in den Noten selbst.
+- Die Kurve läuft bei jeder Note von vorn bis hinten, bei langen Noten also langsamer. Anschwellen hörst du am besten bei gehaltenen Klängen wie Fläche, Bläser und Bass. Pluck, E-Piano und Drums klingen von selbst aus und lassen sich nur begrenzt anheben.
+
+Projekte mit Kurven lassen sich mit Version 0.7.0 und älter nicht öffnen.
 
 ### Eigener Klang
 

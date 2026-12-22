@@ -25,7 +25,7 @@ import schnitt
 from arrangement import Arrangement, CLIP_INSET, HEADER_BOTTOM, LEFT, ROW, RULER, timestamp
 from pianoroll import PianoRoll
 from instrumente import BASSES, CUSTOM, DRUMS, HIGH, LOW, name as note_name
-from oberflaeche import (BG, PAPER, INK, SOFT, DARK, GRID, LIGHT, ACCENT, SUB, FIELD,
+from oberflaeche import (CurveEditor, BG, PAPER, INK, SOFT, DARK, GRID, LIGHT, ACCENT, SUB, FIELD,
                         EDGE, COLORS, ROLE_ICON, Dropdown, Compare, ExportProgress, Artwork, Window,
                         message, prompt, style, button, label, rule, toggle)
 AUDIO = [("Audiodateien", "*.wav *.mp3 *.flac *.ogg *.aif *.aiff *.opus"), ("Alle Dateien", "*.*")]
@@ -1132,7 +1132,48 @@ class Studio(Arrangement):
         if getattr(self,"inspector_job",None) is None:
             self.inspector_job=self.root.after_idle(self.inspector)
 
+    def curve_notes(self):
+        """The notes the curve in the side panel is for, and what to call them."""
+        t = self.tracks[self.selected] if 0<=self.selected<len(self.tracks) else None
+        if t is None or not t.instrument:
+            return (),""
+        if not self.region:
+            return t.notes,"Alle Blöcke dieser Spur"
+        lo,hi = self.region
+        notes = tuple(n for n in t.notes if lo<=n.start<hi)
+        if len(notes)==len(t.notes) and len(t.clips)>1:
+            return notes,"Alle Blöcke dieser Spur"
+        return notes,"Nur der markierte Block" if any((c.offset,c.end)==(lo,hi) for c in t.clips) else "Nur die Auswahl"
+
+    def curve_soon(self):
+        if getattr(self,"curve_job",None) is None and getattr(self,"curve_editor",None) is not None:
+            self.curve_job=self.root.after_idle(self.refresh_curve)
+
+    def refresh_curve(self):
+        self.curve_job=None
+        if self.curve_editor is None or not self.curve_editor.winfo_exists():
+            return
+        notes,text = self.curve_notes()
+        curves = {n.curve for n in notes}
+        self.curve_label.config(text=text)
+        self.curve_editor.show(next(iter(curves)) if len(curves)==1 else (),len(curves)>1,bool(notes))
+
+    def set_curve(self, curve):
+        if not self.editable():
+            self.refresh_curve()
+            return
+        notes = set(self.curve_notes()[0])
+        t = self.tracks[self.selected]
+        if all(n.curve==curve for n in notes):
+            self.refresh_curve()
+            return
+        tracks = list(self.tracks)
+        tracks[self.selected] = t.with_notes([replace(n,curve=curve) if n in notes else n for n in t.notes])
+        self.change(tracks,location=(self.rows,self.region,self.cursor))
+        self.info("Lautstärkekurve geändert · Sie läuft über jede Note.")
+
     def inspector(self):
+        self.curve_editor=None
         job=getattr(self,"inspector_job",None)
         if job is not None:
             self.inspector_job=None
@@ -1198,6 +1239,14 @@ class Studio(Arrangement):
                 rootbox.bind("<<ComboboxSelected>>",lambda _:self.set_root(LOW+rootbox.current()))
                 self.explanation("Auf dem Grundton spielt der Klang in Originalhöhe. "
                                  "Erkennt Songstudio ihn falsch, stelle ihn hier ein.")
+            self.section("Lautstärkekurve")
+            self.curve_label=label(p,"",10,ACCENT)
+            self.curve_label.pack(anchor="w",pady=(0,5))
+            self.curve_editor=CurveEditor(p,self.set_curve)
+            self.curve_editor.pack(fill="x")
+            self.refresh_curve()
+            self.explanation("Läuft über jede Note. Punkt ziehen, Klick setzt einen neuen, Rechtsklick löscht ihn. "
+                             "Markiere einen Block oder in der Piano-Roll einzelne Noten.")
             button(p,"  Anderen Klang laden …" if t.instrument == CUSTOM else "  Eigenen Klang laden …",
                    lambda:self.load_sample(self.selected),FIELD,INK,self.art.icon("open","muted")).pack(fill="x",pady=6)
             return

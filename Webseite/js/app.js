@@ -261,6 +261,48 @@
     }
 
     // ---------- Inspector ----------
+    /** The notes the curve in the side panel is for, and what to call them. */
+    curveTarget() {
+      const t = this.tracks[this.selected];
+      if (!t || !t.instrument) return null;
+      const chosen = this.roll.row >= 0 ? this.roll.selection : null;
+      if (chosen) {
+        const n = chosen.size;
+        return { notes: Array.from(chosen), text: n === 1 ? "1 markierte Note" : n ? `${n} markierte Noten` : "Nächste neue Noten", next: !n };
+      }
+      if (!this.region) return { notes: t.notes, text: "Alle Blöcke dieser Spur" };
+      const [lo, hi] = this.region, notes = t.notes.filter(n => lo <= n[0] && n[0] < hi);
+      if (notes.length === t.notes.length && t.clips.length > 1) return { notes, text: "Alle Blöcke dieser Spur" };
+      const block = t.clips.some(c => c.offset === lo && M.clipEnd(c) === hi);
+      return { notes, text: block ? "Nur der markierte Block" : "Nur die Auswahl" };
+    }
+
+    refreshCurve() {
+      if (!this.curveEditor || !this.curveEditor.node.isConnected && this.curveSeen) return;
+      // Called while drawing: work only when the marking or the track changed.
+      const r = this.region || [], chosen = this.roll.selection;
+      const seen = [this.tracks[this.selected], r[0], r[1], this.roll.row, chosen.size, chosen.values().next().value, this.roll.curve];
+      if (this.curveSeen && seen.every((v, i) => v === this.curveSeen[i])) return;
+      this.curveSeen = seen;
+      const target = this.curveTarget();
+      if (!target) return;
+      const curves = new Map(target.notes.map(n => [JSON.stringify(n[4] || []), n[4] || []]));
+      if (target.next) curves.set("", this.roll.curve);
+      this.curveLabel.textContent = target.text;
+      this.curveEditor.show(curves.size === 1 ? curves.values().next().value : [], curves.size > 1, curves.size > 0);
+    }
+
+    setCurve(curve) {
+      this.curveSeen = null;
+      const target = this.editable() && this.curveTarget();
+      if (!target) { this.refreshCurve(); return; }
+      if (this.roll.row >= 0) { this.roll.setCurve(curve); this.refreshCurve(); return; }
+      const t = this.tracks[this.selected], chosen = new Set(target.notes);
+      const notes = t.notes.map(n => (chosen.has(n) ? M.withCurve(n, curve) : n));
+      if (JSON.stringify(notes) === JSON.stringify(t.notes)) { this.refreshCurve(); return; }
+      this.setTrack(this.selected, { notes }, "Lautstärkekurve geändert · Sie läuft über jede Note.");
+    }
+
     inspector() {
       const box = $("inspector");
       box.textContent = "";
@@ -339,6 +381,13 @@
         const own = U.button(t.instrument === M.CUSTOM ? "Anderen Klang laden …" : "Eigenen Klang laden …", () => this.loadSample(row), "field wide", "open", "muted");
         own.style.marginTop = "8px";
         box.appendChild(own);
+        box.appendChild(U.el("div", "section", "LAUTSTÄRKEKURVE"));
+        this.curveLabel = U.el("p", "curve-for");
+        this.curveEditor = new SW.curve.Editor(curve => this.setCurve(curve));
+        box.append(this.curveLabel, this.curveEditor.node,
+          U.el("p", "facts", "Läuft über jede Note. Punkt ziehen, Klick setzt einen neuen, Rechtsklick löscht ihn. Markiere einen Block oder in der Piano-Roll einzelne Noten."));
+        this.curveSeen = null;
+        this.refreshCurve();
         box.appendChild(U.el("div", "section", "FORMEN"));
         const labels = ["Brillanz", "Ausklang", "Raum"];
         labels.forEach((label, k) => {
@@ -783,7 +832,7 @@
       if (action === "copy" || action === "cut") {
         this.clipboard = M.copyRange(tracks, rows, lo, hi);
         const notes = this.clipboard.lanes.find(l => l.notes.length);
-        this.noteCopy = notes ? notes.notes.map(n => [n[0] - notes.notes[0][0], n[1] - notes.notes[0][0], n[2], n[3]]) : null;
+        this.noteCopy = notes ? notes.notes.map(n => [n[0] - notes.notes[0][0], n[1] - notes.notes[0][0], ...n.slice(2)]) : null;
         this.copied = action === "copy" ? { rows: rows.join(","), region: region.join(",") } : null;
         this.copiedHead = false;
         if (action === "copy") { this.info("Kopiert · Klicke an die Zielstelle und drücke Strg+V."); return; }

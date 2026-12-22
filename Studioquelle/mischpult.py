@@ -470,7 +470,7 @@ def save_project(path, tracks):
                 entry["clips"] = []
                 if t.instrument:
                     notes = t.notes
-                    entry["notes"] = [[n.start,n.end,n.pitch,n.velocity] for n in notes]
+                    entry["notes"] = [[n.start,n.end,n.pitch,n.velocity]+([n.curve] if n.curve else []) for n in notes]
                     # Moved or split note clips need 0.5.5 or newer. Untouched ones stay readable for 0.5.0.
                     blocks = [[c.offset,c.end] for c in t.clips]
                     if blocks != [[lo,hi] for lo,hi,_ in instrumente.note_blocks(notes,(),t.bar)]:
@@ -498,7 +498,9 @@ def save_project(path, tracks):
                         shutil.copyfileobj(raw, dest, length=1024*1024)
             # The horns, drums and slides are unknown to 0.6.1 and older.
             new = any(t.instrument in instrumente.NEW_SOUNDS for t in tracks)
-            version = (10 if new else 9 if sounds else 8 if any("blocks" in e for e in entries)
+            # Volume curves are unknown to 0.7.0 and older.
+            curves = any(n.curve for t in tracks for n in t.notes)
+            version = (11 if curves else 10 if new else 9 if sounds else 8 if any("blocks" in e for e in entries)
                        else 7 if any(t.instrument for t in tracks) else 5)
             archive.writestr("projekt.json", json.dumps({"version": version, "tracks": entries}, ensure_ascii=False))
     atomic_file(path, write)
@@ -508,7 +510,7 @@ def load_project(path):
     tracks = []
     with ZipFile(path) as archive:
         manifest = json.loads(archive.read("projekt.json"))
-        if manifest.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
+        if manifest.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11):
             raise ValueError("Diese Projektversion wird nicht unterstützt.")
         assets = {}
         empty = Asset(np.zeros((1,1), dtype="float32"))
@@ -547,7 +549,7 @@ def load_project(path):
                 clips.append(clip)
             track = Track(asset=empty, stop=0, **data)
             if track.instrument:
-                if clips or not isinstance(score,list) or any(not isinstance(n,list) or len(n)!=4 for n in score):
+                if clips or not isinstance(score,list) or any(not isinstance(n,list) or len(n) not in (4,5) for n in score):
                     raise ValueError("Ungültige Noten im Projekt.")
                 if blocks is not None and (not isinstance(blocks,list) or any(
                         not isinstance(b,list) or len(b)!=2 or not all(type(v) is int for v in b)

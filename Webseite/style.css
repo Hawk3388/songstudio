@@ -312,6 +312,19 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 .sample-name { color: var(--light); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .root-row { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 8px; color: var(--light); }
 
+.curve-for { color: var(--accent); margin: 0 0 8px; }
+.curve canvas {
+  display: block;
+  width: 100%;
+  height: 108px;
+  background: #111621;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: none;
+}
+.curve-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 7px; }
+.curve-presets .btn { justify-content: center; padding-left: 4px; padding-right: 4px; }
+
 /* ---------- Piano roll ---------- */
 #roll { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
 #roll[hidden] { display: none; }

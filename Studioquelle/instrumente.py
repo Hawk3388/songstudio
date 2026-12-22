@@ -7,6 +7,7 @@ from functools import lru_cache
 import numpy as np
 from scipy import signal
 
+import kurve
 import sampler
 import synth
 from pegel import RATE
@@ -15,13 +16,13 @@ from pegel import RATE
 # The sounds on offer. A track plays one of them.
 LOW_SOUNDS = ("808", "808 Slide", "Bass")
 MELODIES = ("E-Piano", "Gitarre", "Pluck", "Fläche", "Bläser")
-DRUMS = ("Kick", "Clap", "Hi-Hat", "Hi-Hat offen", "Crash", "Riser")
+DRUMS = ("Kick", "Clap", "Hi-Hat", "Hi-Hat offen", "Crash")
 SOUNDS = LOW_SOUNDS + MELODIES + DRUMS
 # No longer on offer, but older projects keep playing them unchanged.
-OLD_SOUNDS = ("E-Bass", "Pick-Bass", "Wurli")
+OLD_SOUNDS = ("E-Bass", "Pick-Bass", "Wurli", "Riser")
 BASSES = LOW_SOUNDS + ("E-Bass", "Pick-Bass")
 # Older versions cannot open a project with these.
-NEW_SOUNDS = ("808 Slide", "Bläser") + DRUMS
+NEW_SOUNDS = ("808 Slide", "Bläser", "Riser") + DRUMS
 # An imported snippet played at any pitch. The track keeps the audio as a Sample.
 CUSTOM = "Eigener Klang"
 INSTRUMENTS = SOUNDS + OLD_SOUNDS + (CUSTOM,)
@@ -41,8 +42,11 @@ class Note:
     end: int
     pitch: int
     velocity: int = 96
+    curve: tuple = ()
 
     def __post_init__(self):
+        if self.curve:
+            object.__setattr__(self, "curve", kurve.checked(self.curve))
         if (not all(type(n) is int for n in (self.start, self.end, self.pitch, self.velocity))
                 or not 0 <= self.start < self.end <= RATE*60*60*6
                 or not LOW <= self.pitch <= HIGH or not 1 <= self.velocity <= 127):
@@ -65,7 +69,9 @@ def clip_notes(clips):
             a, b = max(n.start, clip.start), min(n.end, clip.stop)
             if a < b:
                 delta = clip.offset-clip.start
-                yield replace(n, start=a+delta, end=b+delta)
+                length = n.end-n.start
+                yield replace(n, start=a+delta, end=b+delta,
+                              curve=kurve.section(n.curve,(a-n.start)/length,(b-n.start)/length))
 
 
 def chords(notes):
@@ -297,6 +303,8 @@ def synthesize(sound, score, timbre=DEFAULT_TIMBRE):
         raise ValueError("Bitte die zusammenhängende Notenfolge in kürzere Abschnitte teilen.")
     release = release_frames(sound,sustain)
     voices = [tone(sound,n.pitch,n.end-n.start+release,n.velocity,brightness,release) for n in score]
+    voices = [v*kurve.envelope(n.curve,n.end-n.start,len(v))[:,None] if n.curve else v
+              for n,v in zip(score,voices)]
     dry = np.zeros((length+release,voices[0].shape[1]), np.float32)
     for n, samples in zip(score,voices):
         dry[n.start:n.end+release] += samples

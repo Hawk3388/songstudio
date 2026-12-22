@@ -23,6 +23,7 @@
       this.ppb = 80;
       this.division = 4;
       this.velocity = 96;
+      this.curve = [];  // for new notes, like the velocity
       this.selection = new Set();
       this.mouse = null;
       this.pasteAtHead = false;
@@ -85,7 +86,7 @@
       [wrap, this.touch] = select("Anschlag", Object.keys(TOUCH), v => {
         this.velocity = TOUCH[v];
         if (this.selection.size) {
-          const notes = this.track().notes.map(n => (this.selection.has(n) ? [n[0], n[1], n[2], this.velocity] : n));
+          const notes = this.track().notes.map(n => (this.selection.has(n) ? [n[0], n[1], n[2], this.velocity, ...n.slice(4)] : n));
           this.commit(notes, notes.filter((n, i) => this.selection.has(this.track().notes[i])), "Anschlag geändert.");
         }
       });
@@ -119,6 +120,8 @@
     open(row) {
       this.row = row;
       const t = this.track();
+      const curves = new Set(t.notes.map(n => JSON.stringify(n[4] || [])));
+      this.curve = curves.size === 1 ? JSON.parse(Array.from(curves)[0]) : [];
       this.selection.clear();
       this.showSound(t.instrument);
       this.tempo.value = t.bpm;
@@ -221,6 +224,7 @@
         c.fillStyle = bar ? "#3a4560" : whole ? "#283146" : "#1e2535";
         c.fillRect(Math.round(x), RULER, 1, h - RULER);
       }
+      this.app.refreshCurve();
       this.drawRegion(h);
       for (const n of t.notes) {
         if (this.erase && this.erase.has(n)) continue;
@@ -229,11 +233,24 @@
         const selected = this.selection.has(n);
         c.globalAlpha = .45 + .55 * (n[3] / 127);
         c.fillStyle = selected ? "#f0f4fc" : color;
-        c.fillRect(Math.max(KEY, a) + 1, y + 2, Math.max(3, b - Math.max(KEY, a) - 2), ROW - 4);
+        const left = Math.max(KEY, a) + 1, wide = Math.max(3, b - Math.max(KEY, a) - 2);
+        let dark = true;
+        if (n[4] && b - a > 6) {
+          // The bright part of the tile is its volume over time.
+          const height = root.SW.curve.shape(n[4]), low = y + ROW - 2, at = x => height(100 * (x - a) / (b - a));
+          const alpha = c.globalAlpha;
+          c.globalAlpha = .28;
+          c.fillRect(left, y + 2, wide, ROW - 4);
+          c.globalAlpha = alpha;
+          c.beginPath(); c.moveTo(left, low);
+          for (let k = 0; k <= 24; k++) c.lineTo(left + wide * k / 24, low - (ROW - 4) * at(left + wide * k / 24) / 100);
+          c.lineTo(left + wide, low); c.fill();
+          dark = at(left + 14) > 60;
+        } else c.fillRect(left, y + 2, wide, ROW - 4);
         c.globalAlpha = 1;
         if (selected) { c.strokeStyle = color; c.lineWidth = 2; c.strokeRect(Math.max(KEY, a) + 1, y + 2, Math.max(3, b - Math.max(KEY, a) - 2), ROW - 4); }
         if (b - a > 34) {
-          c.fillStyle = selected ? "#10131c" : "#0d1018";
+          c.fillStyle = !dark ? "#f0f4fc" : selected ? "#10131c" : "#0d1018";
           c.font = `600 11px ${'"Segoe UI", system-ui, sans-serif'}`;
           c.textBaseline = "middle"; c.textAlign = "left";
           c.fillText(M.noteName(n[2]), Math.max(KEY, a) + 5, y + ROW / 2);
@@ -305,6 +322,25 @@
       this.draw();
     }
 
+    /** Marked notes get the curve, otherwise the next new ones. */
+    setCurve(curve) {
+      this.curve = curve;
+      if (this.selection.size) {
+        const chosen = [], notes = this.track().notes.map(n => {
+          if (!this.selection.has(n)) return n;
+          const m = M.withCurve(n, curve);
+          chosen.push(m);
+          return m;
+        });
+        this.commit(notes, chosen, "Lautstärkekurve geändert.");
+      } else {
+        this.say("Die Kurve gilt für neue Noten · Markiere Noten, um ihre Kurve zu ändern · Strg+A markiert alle.");
+      }
+      const first = Array.from(this.selection)[0] || this.track().notes[0];
+      this.hear(first ? first[2] : M.BASSES.includes(this.track().instrument) ? 36 : 60);
+      this.canvas.focus();
+    }
+
     noteAt(x, y) {
       const notes = this.track().notes, pitch = this.pitch(y), frame = this.frame(x);
       for (let i = notes.length - 1; i >= 0; i--) {
@@ -318,12 +354,13 @@
       const t = this.track();
       try {
         const ctx = this.app.engine.context();
-        // Risers and slides need time to climb.
+        // Slides and old risers need time to climb.
         let seconds = { "Riser": 2, "808 Slide": 1 }[t.instrument] || .45;
         const asset = t.instrument === M.CUSTOM && this.app.assets.get(t.sample.asset);
         // A sampled sound is heard whole, up to two seconds.
         if (asset) seconds = Math.min(2, Math.max(.1, asset.length / M.RATE * Math.pow(2, (t.sample.root - pitch) / 12)));
-        root.SW.synth.preview(ctx, this.app.engine.master, t.instrument, pitch, velocity, t.timbre, seconds, t.sample);
+        if (this.curve.length) seconds = Math.max(1, seconds);
+        root.SW.synth.preview(ctx, this.app.engine.master, t.instrument, pitch, velocity, t.timbre, seconds, t.sample, this.curve);
       } catch (e) { /* no audio available */ }
     }
 
@@ -365,6 +402,7 @@
         if (!this.selection.has(note)) this.selection = new Set([note]);
         this.drag = { kind: this.edge(note, x), x, y, note, before: t.notes, moved: false };
         this.velocity = note[3];
+        this.curve = note[4] || [];
         this.touch.value = Object.keys(TOUCH).find(k => TOUCH[k] === note[3]) || this.touch.value;
         this.hear(note[2], note[3]);
         this.draw();
@@ -381,7 +419,7 @@
       }
       const start = this.floor(this.frame(x));
       // A new note is one grid step long, as in the desktop app. Dragging makes it longer.
-      const created = [start, start + Math.max(1, Math.round(this.step())), pitch, this.velocity];
+      const created = [start, start + Math.max(1, Math.round(this.step())), pitch, this.velocity].concat(this.curve.length ? [this.curve] : []);
       this.selection = new Set([created]);
       this.drag = { kind: "create", note: created, before: t.notes, x, start };
       this.app.tracks = this.app.tracks.map((tr, i) => (i === this.row ? Object.assign({}, tr, { notes: tr.notes.concat([created]) }) : tr));
@@ -415,7 +453,7 @@
         this.draw();
       } else if (d.kind === "create") {
         const end = Math.max(d.start + Math.round(this.step()), this.snap(this.frame(x)));
-        const created = [d.start, end, d.note[2], d.note[3]];
+        const created = [d.start, end, ...d.note.slice(2)];
         this.selection = new Set([created]);
         this.app.tracks = this.app.tracks.map((tr, i) => (i === this.row ? Object.assign({}, tr, { notes: d.before.concat([created]) }) : tr));
         d.note = created;
@@ -435,7 +473,7 @@
         const moved = [];
         const notes = d.before.map((n, i) => {
           if (!d.indices.has(i)) return n;
-          const m = [n[0] + shift, n[1] + shift, n[2] + lift, n[3]];
+          const m = [n[0] + shift, n[1] + shift, n[2] + lift, ...n.slice(3)];
           moved.push(m);
           return m;
         });
@@ -450,7 +488,7 @@
         const delta = end - d.note[1];
         if (!d.resizedSet) d.resizedSet = new Set(d.before.filter(n => this.selection.has(n) || n === d.note));
         const set = d.resizedSet;
-        const fixed = d.before.map(n => (set.has(n) ? [n[0], Math.max(n[0] + Math.round(this.step()), n[1] + delta), n[2], n[3]] : n));
+        const fixed = d.before.map(n => (set.has(n) ? [n[0], Math.max(n[0] + Math.round(this.step()), n[1] + delta), ...n.slice(2)] : n));
         this.selection = new Set(fixed.filter((n, i) => set.has(d.before[i])));
         this.app.tracks = this.app.tracks.map((tr, i) => (i === this.row ? Object.assign({}, tr, { notes: fixed }) : tr));
         this.draw();
@@ -460,7 +498,7 @@
         const delta = this.snap(this.frame(Math.max(KEY, x))) - d.note[0];
         if (!d.set) d.set = new Set(d.before.filter(n => this.selection.has(n) || n === d.note));
         const set = d.set;
-        const fixed = d.before.map(n => (set.has(n) ? [Math.max(0, Math.min(n[1] - Math.min(step, n[1] - n[0]), n[0] + delta)), n[1], n[2], n[3]] : n));
+        const fixed = d.before.map(n => (set.has(n) ? [Math.max(0, Math.min(n[1] - Math.min(step, n[1] - n[0]), n[0] + delta)), n[1], ...n.slice(2)] : n));
         this.selection = new Set(fixed.filter((n, i) => set.has(d.before[i])));
         this.app.tracks = this.app.tracks.map((tr, i) => (i === this.row ? Object.assign({}, tr, { notes: fixed }) : tr));
         this.draw();
@@ -556,7 +594,7 @@
       const moved = [];
       const notes = this.track().notes.map(n => {
         if (!this.selection.has(n)) return n;
-        const m = [n[0] + shift, n[1] + shift, n[2] + lift, n[3]];
+        const m = [n[0] + shift, n[1] + shift, n[2] + lift, ...n.slice(3)];
         moved.push(m);
         return m;
       });
@@ -572,7 +610,7 @@
       const chosen = this.selected();
       if (!chosen.length) { this.say("Markiere zuerst Noten: Klick, Umschalt+Klick oder Umschalt+Ziehen."); return; }
       const first = Math.min(...chosen.map(n => n[0]));
-      this.app.noteCopy = chosen.map(n => [n[0] - first, n[1] - first, n[2], n[3]]);
+      this.app.noteCopy = chosen.map(n => [n[0] - first, n[1] - first, ...n.slice(2)]);
       this.app.clipboard = null;
       this.pasteAtHead = false;
       this.say(`${chosen.length} ${chosen.length === 1 ? "Note" : "Noten"} kopiert · Strg+V fügt an der Maus ein.`);
@@ -590,10 +628,10 @@
       const steps = Math.max(1, Math.ceil(Math.max(...copied.map(n => n[1])) / step - .01));
       const present = new Set(this.track().notes.map(n => n.join(",")));
       // Repeated pasting continues behind the phrase instead of hiding copies on top of it.
-      for (let guard = 0; guard < 500 && copied.every(n => present.has([n[0] + start, n[1] + start, n[2], n[3]].join(","))); guard++) {
+      for (let guard = 0; guard < 500 && copied.every(n => present.has([n[0] + start, n[1] + start, ...n.slice(2)].join(","))); guard++) {
         start = Math.round(Math.round(start / step + steps) * step);
       }
-      const added = copied.map(n => [n[0] + start, n[1] + start, n[2], n[3]]);
+      const added = copied.map(n => [n[0] + start, n[1] + start, ...n.slice(2)]);
       const notes = this.track().notes.concat(added);
       if (!(this.start * this.beat() <= start && start < (this.start + (this.canvas.clientWidth - KEY) / this.ppb - .5) * this.beat())) {
         this.start = Math.max(0, Math.floor(start / this.beat() / 4) * 4);
@@ -607,7 +645,7 @@
       const first = Math.min(...chosen.map(n => n[0])), last = Math.max(...chosen.map(n => n[1]));
       const step = this.step();
       const length = Math.ceil((last - first) / step - .01) * step;
-      const added = chosen.map(n => [Math.round(n[0] + length), Math.round(n[1] + length), n[2], n[3]]);
+      const added = chosen.map(n => [Math.round(n[0] + length), Math.round(n[1] + length), ...n.slice(2)]);
       this.commit(this.track().notes.concat(added), added, "Wiederholt.");
     }
 

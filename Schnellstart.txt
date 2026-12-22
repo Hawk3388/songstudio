@@ -22,9 +22,12 @@ Eigene Basslinie oder Melodie
 Den Klang gestalten
 Für den Bass gibt es „808“ (druckvoll, klingt langsam ab), „808 Slide“ (gleitet in der Mitte der Note eine Oktave hoch) und „Bass“ (tiefer Synthbass mit weichem Einsatz). Probiere für eine tiefe Basslinie den Bereich C1 bis C2.
 
-Kick, Clap, Hi-Hat, Hi-Hat offen und Crash klingen immer ganz aus, auch bei kurzen Noten. In Originalhöhe spielen sie auf C4. Der Riser steigt bis zum Ende der Note an. Lege für jeden Schlagzeugklang über „Spur hinzufügen → Drums“ eine eigene Spur an. Projekte mit 808 Slide, Bläsern, Drums oder Riser lassen sich mit Songstudio 0.6.1 und älter nicht öffnen.
+Kick, Clap, Hi-Hat, Hi-Hat offen und Crash klingen immer ganz aus, auch bei kurzen Noten. In Originalhöhe spielen sie auf C4. Lege für jeden Schlagzeugklang über „Spur hinzufügen → Drums“ eine eigene Spur an. Projekte mit 808 Slide, Bläsern oder Drums lassen sich mit Songstudio 0.6.1 und älter nicht öffnen.
 
-E-Piano verwendet Aufnahmen mit vier Anschlagstärken. Gitarre klingt wie eine klassische Nylonsaitengitarre. Pluck ist ein kurzer, breiter Synthesizerton mit hellem Anschlag. Fläche schwillt an und eignet sich für lange Akkorde. Bläser passen zu kurzen Riffs und langen Tönen. E-Bass, Pick-Bass und Wurli stehen nicht mehr in der Auswahl, ältere Projekte spielen sie aber unverändert.
+E-Piano verwendet Aufnahmen mit vier Anschlagstärken. Gitarre klingt wie eine klassische Nylonsaitengitarre. Pluck ist ein kurzer, breiter Synthesizerton mit hellem Anschlag. Fläche schwillt an und eignet sich für lange Akkorde. Bläser passen zu kurzen Riffs und langen Tönen. E-Bass, Pick-Bass, Wurli und Riser stehen nicht mehr in der Auswahl, ältere Projekte spielen sie aber unverändert.
+
+Lautstärkekurve
+Rechts in den Einstellungen einer Notenspur stellst du ein, wie laut jede Note von ihrem Anfang bis zum Ende ist. Ziehe die Punkte, klicke für einen neuen Punkt oder wähle eine fertige Form wie „Lauter“ oder „Welle“. Markiere einen Block, um nur ihn zu ändern. Einzelne Noten änderst du in der Piano-Roll über „Kurve“. Am besten hörst du es bei Fläche, Bläsern und Bass. Projekte mit Kurven lassen sich mit Songstudio 0.7.0 und älter nicht öffnen.
 
 Eigenen Klang verwenden
 Über „Spur hinzufügen → Eigener Klang …“ oder „Notenspur erstellen → Eigener Klang …“ lädst du einen kurzen Sound bis 20 Sekunden, zum Beispiel einen Vocal-Chop oder einen Synthton. Songstudio erkennt seinen Grundton. Auf dieser Taste klingt er unverändert, auf anderen Tasten höher oder tiefer. Stimmt der erkannte Grundton nicht, stelle ihn rechts unter „Grundton“ ein. In einer bestehenden Notenspur tauschst du den Klang über „Eigenen Klang laden …“ rechts oder „Klang → Klang laden …“ in der Piano-Roll. Der Sound wird im Projekt mitgespeichert. Solche Projekte brauchen Songstudio 0.6.0 oder neuer.

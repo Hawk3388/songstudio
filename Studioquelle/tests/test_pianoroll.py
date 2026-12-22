@@ -20,6 +20,7 @@ from autoexport import timeline
 import instrumente
 from instrumente import BASSES, DRUMS, NEW_SOUNDS, Note, OLD_SOUNDS, SOUNDS, retime
 from klangabgleich import loudness
+import kurve
 import sampler
 from mischpult import Asset, Clip, Mixer, RATE, Track, load_project, save_project
 from pianoroll import KEY, ROW
@@ -39,7 +40,7 @@ def treble(samples):
 
 
 # Drums and moving sounds have no steady pitch to measure.
-PITCHED = tuple(s for s in SOUNDS+OLD_SOUNDS if s not in DRUMS+("808 Slide",))
+PITCHED = tuple(s for s in SOUNDS+OLD_SOUNDS if s not in DRUMS+("808 Slide","Riser"))
 
 
 class InstrumentTests(unittest.TestCase):
@@ -142,16 +143,57 @@ class InstrumentTests(unittest.TestCase):
     def test_removed_sounds_still_play_and_new_ones_need_a_newer_version(self):
         self.assertFalse(set(OLD_SOUNDS)&set(SOUNDS))
         with tempfile.TemporaryDirectory() as folder:
-            for sound in OLD_SOUNDS+NEW_SOUNDS:
+            for sound in set(OLD_SOUNDS+NEW_SOUNDS):
                 path = Path(folder)/"Klang.songstudio"
                 lane = Track.instrument_track("Spur",sound).with_notes([Note(0,RATE//2,48)])
                 save_project(path,[lane])
                 with ZipFile(path) as archive:
                     version = json.loads(archive.read("projekt.json"))["version"]
+                if sound=="Riser":
+                    self.assertNotIn(sound,SOUNDS)
                 self.assertEqual(version,10 if sound in NEW_SOUNDS else 7)
                 loaded, = load_project(path)
                 self.assertEqual(loaded.instrument,sound)
                 self.assertGreater(abs(loaded.asset.samples).max(),.01)
+
+    def test_curve_runs_over_every_note_and_keeps_its_last_value(self):
+        rise = kurve.PRESETS["Lauter"]
+        for length in (RATE//2,3*RATE):
+            notes = (Note(0,length,60,96,rise),Note(length,2*length,64,96,rise))
+            sound = instrumente.synthesize("Fläche",notes,(55,0,0)).mean(axis=1)
+            plain = instrumente.synthesize("Fläche",tuple(replace(n,curve=()) for n in notes),(55,0,0)).mean(axis=1)
+            for start in (0,length):
+                early, late = (np.std(sound[start+round(a*length):start+round(b*length)]) for a,b in ((.15,.3),(.8,.98)))
+                self.assertGreater(late,4*early)
+            np.testing.assert_allclose(sound[2*length:],plain[2*length:],atol=1e-6)
+        self.assertEqual(kurve.checked([[0,100],[40,100],[100,100]]),())
+        for wrong in ([[0,0]],[[0,0],[50,101],[100,0]],[[0,0],[0,5],[100,0]],[[5,0],[100,0]],[[0,.5],[100,1]],"x"):
+            with self.assertRaises(ValueError):
+                kurve.checked(wrong)
+        # Smooth, but never above or below the points that were set.
+        for curve in kurve.PRESETS.values():
+            line = kurve.values(curve,np.linspace(0,100,500))
+            heights = [y for _,y in curve or kurve.STRAIGHT]
+            self.assertGreaterEqual(line.min(),min(heights)-1e-9)
+            self.assertLessEqual(line.max(),max(heights)+1e-9)
+
+    def test_curves_belong_to_single_blocks_and_survive_cuts_and_saving(self):
+        rise, fall = kurve.PRESETS["Lauter"], kurve.PRESETS["Leiser"]
+        lane = Track.instrument_track("Melodie","Fläche").with_notes(
+            [Note(0,2*RATE,60,96,rise),Note(2*RATE,3*RATE,62),Note(8*RATE,9*RATE,64,96,fall)])
+        self.assertEqual([n.curve for n in lane.notes],[rise,(),fall])
+        halves = schnitt.split(lane,(RATE,)).notes
+        self.assertEqual([n.curve for n in halves[:2]],[((0,0),(100,50)),((0,50),(100,100))])
+        self.assertEqual(lane.retimed(90).notes[0].curve,rise)
+        self.assertEqual(schnitt.move_clip(lane,1,12*RATE).notes[-1].curve,fall)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"Kurve.songstudio"
+            save_project(path,[lane])
+            loaded, = load_project(path)
+            self.assertEqual(loaded.notes,lane.notes)
+            np.testing.assert_array_equal(Mixer().render([loaded])[0],Mixer().render([lane])[0])
+            with ZipFile(path) as archive:
+                self.assertEqual(json.loads(archive.read("projekt.json"))["version"],11)
 
     def test_velocity_changes_character_and_long_notes_decay(self):
         for sound in SOUNDS+OLD_SOUNDS:
@@ -666,6 +708,55 @@ class RollTests(unittest.TestCase):
         self.assertEqual(roll.track.timbre,(72,66,0))
         roll.history(False)
         self.assertEqual(roll.track.timbre,(55,40,22))
+
+    def test_curve_editor_changes_marked_notes_and_blocks(self):
+        app, roll = self.app, self.roll
+        a, b = Note(0,RATE//2,60), Note(RATE//2,RATE,64)
+        far = Note(8*RATE,9*RATE,60)
+        roll.edit((a,b,far))
+        roll.toggle_curve()
+        self.root.update()
+        self.assertEqual(roll.curve_label.cget("text"),"Nächste neue Noten")
+        roll.selection = {a}
+        roll.draw()
+        self.assertEqual(roll.curve_label.cget("text"),"1 markierte Note")
+        editor = roll.curve_editor
+        def drag(start, end):
+            c = editor.canvas
+            (x1,y1),(x2,y2) = map(editor.place_of,(start,end))
+            for event,x,y in (("<Button-1>",x1,y1),("<B1-Motion>",x2,y2),("<ButtonRelease-1>",x2,y2)):
+                c.event_generate(event,x=round(x),y=round(y))
+        drag((0,100),(30,0))
+        self.assertEqual([n.curve for n in roll.notes],[((0,0),(100,100)),(),()])
+        drag((50,20),(50,20))
+        self.assertEqual(len(roll.notes[0].curve),3)
+        x,y = map(round,editor.place_of(roll.notes[0].curve[1]))
+        editor.canvas.event_generate("<Button-3>",x=x,y=y)
+        self.assertEqual(roll.notes[0].curve,((0,0),(100,100)))
+        roll.selection = {a for a in roll.notes[:2]}
+        roll.draw()
+        self.assertTrue(editor.mixed)
+        roll.leave()
+        self.root.update()
+        # In the overview the curve is for the marked block, without one for the whole track.
+        first, second = app.tracks[app.selected].clips
+        self.assertEqual(app.curve_label.cget("text"),"Alle Blöcke dieser Spur")
+        app.region = (second.offset,second.end)
+        app.range_overlay()
+        self.root.update()
+        self.assertEqual(app.curve_label.cget("text"),"Nur der markierte Block")
+        app.curve_editor.presets[2].invoke()
+        self.root.update()
+        lane = app.tracks[app.selected]
+        self.assertEqual([n.curve for n in lane.notes],[((0,0),(100,100)),(),((0,100),(100,0))])
+        self.assertEqual(app.region,(second.offset,second.end))
+        app.region = None
+        app.range_overlay()
+        self.root.update()
+        app.curve_editor.presets[0].invoke()
+        self.assertEqual({n.curve for n in app.tracks[app.selected].notes},{()})
+        app.undo()
+        self.assertEqual(len({n.curve for n in app.tracks[app.selected].notes}),3)
 
     def test_tempo_grid_and_recorded_audio(self):
         app = self.app

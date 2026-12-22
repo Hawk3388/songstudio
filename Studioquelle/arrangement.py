@@ -292,6 +292,7 @@ class Arrangement:
     def range_overlay(self):
         c = self.board
         c.delete("selection")
+        self.curve_soon()
         rows = self.selected_rows()
         if not self.region:
             self.range_label.config(text="")

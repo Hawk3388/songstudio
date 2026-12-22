@@ -2,6 +2,7 @@
 // WAV, ZIP und das .songstudio-Format der Desktop-App. Alles läuft im Browser.
 (function (root) {
   const M = root.SW ? root.SW.model : require("./model.js");
+  const K = root.SW && root.SW.curve ? root.SW.curve : require("./kurve.js");
   const RATE = M.RATE;
   const PEAK = 512;
 
@@ -209,7 +210,7 @@
     const manifestEntry = entries.get("projekt.json");
     if (!manifestEntry) throw new Error("In der Datei fehlt projekt.json. Ist es ein Songstudio-Projekt?");
     const manifest = JSON.parse(new TextDecoder().decode(await unzip(bytes, manifestEntry)));
-    if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(manifest.version)) throw new Error("Diese Projektversion wird nicht unterstützt.");
+    if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].includes(manifest.version)) throw new Error("Diese Projektversion wird nicht unterstützt.");
     const assets = new Map(), byFile = new Map(), tracks = [];
     async function member(file) {
       if (!byFile.has(file)) {
@@ -241,7 +242,7 @@
       for (const key of Object.keys(entry)) if (!OWN.has(key)) extra[key] = entry[key];
       const instrument = entry.instrument || "";
       if (!M.ROLES.includes(entry.role)) throw new Error("Ungültige Spurdaten im Projekt.");
-      const notes = instrument ? (entry.notes || []).map(n => n.map(Math.round)) : [];
+      const notes = instrument ? (entry.notes || []).map(n => M.withCurve(n.slice(0, 4).map(Math.round), n[4] == null ? [] : K.checked(n[4]))) : [];
       let channels = entry.channels === 2 ? 2 : 1;
       for (const c of clips) channels = Math.max(channels, assets.get(c.asset).channels.length);
       const blocks = instrument && Array.isArray(entry.blocks) ? entry.blocks : [];
@@ -297,7 +298,8 @@
       files.push({ name: member, data: encodeWav(asset.channels, RATE, "float") });
     }
     // The horns, drums and slides are unknown to desktop 0.6.1 and older.
-    const version = tracks.some(t => M.NEW_SOUNDS.includes(t.instrument)) ? 10 : sounds.size ? 9 : entries.some(e => e.blocks) ? 8 : tracks.some(t => t.instrument) ? 7 : 5;
+    // Volume curves are unknown to 0.7.0 and older.
+    const version = tracks.some(t => t.notes.some(n => n[4])) ? 11 : tracks.some(t => M.NEW_SOUNDS.includes(t.instrument)) ? 10 : sounds.size ? 9 : entries.some(e => e.blocks) ? 8 : tracks.some(t => t.instrument) ? 7 : 5;
     files.push({ name: "projekt.json", data: new TextEncoder().encode(JSON.stringify({ version, tracks: entries })) });
     return writeZip(files);
   }
