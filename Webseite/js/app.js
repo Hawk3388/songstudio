@@ -460,8 +460,13 @@
 
     toggleFlag(row, flag) {
       const t = this.tracks[row];
-      this.setTrack(row, { [flag]: !t[flag] }, flag === "mute" ? (t.mute ? `„${t.name}“ ist wieder hörbar.` : `„${t.name}“ ist stumm.`) :
-        (t.solo ? "Solo aus." : `Nur „${t.name}“ ist zu hören.`), true);
+      const tracks = this.tracks.slice();
+      // Only one track is on solo at a time.
+      if (flag === "solo" && !t.solo) tracks.forEach((o, i) => { if (o.solo) tracks[i] = Object.assign({}, o, { solo: false }); });
+      tracks[row] = Object.assign({}, t, { [flag]: !t[flag] });
+      const status = flag === "mute" ? (t.mute ? `„${t.name}“ ist wieder hörbar.` : `„${t.name}“ ist stumm.`) :
+        (t.solo ? "Solo aus." : `Nur „${t.name}“ ist zu hören.`);
+      this.change(tracks, row, { status, live: true });
     }
 
     // ---------- Menus ----------

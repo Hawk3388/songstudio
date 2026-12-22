@@ -144,7 +144,7 @@ class Arrangement:
             for i in rows:
                 original = tracks[i]
                 duplicate = original.with_clips(schnitt.section(original.clips, lo, hi))
-                tracks.append(replace(duplicate,name=original.name+" (Kopie)"))
+                tracks.append(replace(duplicate,name=original.name+" (Kopie)",solo=False))
             rows = tuple(range(first, len(tracks)))
         else:
             for i in rows:

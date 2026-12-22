@@ -551,6 +551,9 @@ class Studio(Arrangement):
         if all(getattr(old, k) == v for k, v in changes.items()):
             return
         tracks = list(self.tracks)
+        if changes.get("solo"):
+            # Only one track is on solo at a time.
+            tracks = [replace(t, solo=False) if t.solo else t for t in tracks]
         tracks[self.selected] = replace(old, **changes)
         self.change(tracks)
 

@@ -55,6 +55,26 @@ class ArrangementTests(unittest.TestCase):
         type(self).event_time += 600
         self.studio.board.event_generate(sequence,x=round(x),y=RULER+row*ROW+45,time=self.event_time)
 
+    def test_only_one_track_is_on_solo(self):
+        app = self.studio
+        solos = lambda: [t.solo for t in app.tracks]
+        def press(row):
+            type(self).event_time += 600
+            app.board.event_generate("<Button-1>",x=100,y=RULER+row*ROW+65,time=self.event_time)
+        press(0)
+        self.assertEqual(solos(),[True,False])
+        press(1)
+        self.assertEqual(solos(),[False,True])
+        app.undo()
+        self.assertEqual(solos(),[True,False])
+        press(1)
+        press(1)
+        self.assertEqual(solos(),[False,False])
+        press(0)
+        app.rows, app.region = (0,), (0,RATE)
+        app.range_edit("duplicate")
+        self.assertEqual(solos(),[True,False,False])
+
     def test_project_button_opens_aup4_and_empty_canvas_has_no_overlay(self):
         app = self.studio
         app.reset_project([], None)
