@@ -14,15 +14,15 @@ from pegel import RATE
 
 
 # The sounds on offer. A track plays one of them.
-LOW_SOUNDS = ("808", "808 Slide", "Bass")
+LOW_SOUNDS = ("808", "Bass")
 MELODIES = ("E-Piano", "Gitarre", "Pluck", "Fläche", "Bläser")
-DRUMS = ("Kick", "Clap", "Hi-Hat", "Hi-Hat offen", "Crash")
+DRUMS = ("Kick", "Clap", "Hi-Hat", "Crash")
 SOUNDS = LOW_SOUNDS + MELODIES + DRUMS
 # No longer on offer, but older projects keep playing them unchanged.
-OLD_SOUNDS = ("E-Bass", "Pick-Bass", "Wurli", "Riser")
-BASSES = LOW_SOUNDS + ("E-Bass", "Pick-Bass")
+OLD_SOUNDS = ("E-Bass", "Pick-Bass", "Wurli", "Riser", "808 Slide", "Hi-Hat offen")
+BASSES = LOW_SOUNDS + ("E-Bass", "Pick-Bass", "808 Slide")
 # Older versions cannot open a project with these.
-NEW_SOUNDS = ("808 Slide", "Bläser", "Riser") + DRUMS
+NEW_SOUNDS = ("808 Slide", "Bläser", "Riser", "Hi-Hat offen") + DRUMS
 # An imported snippet played at any pitch. The track keeps the audio as a Sample.
 CUSTOM = "Eigener Klang"
 INSTRUMENTS = SOUNDS + OLD_SOUNDS + (CUSTOM,)

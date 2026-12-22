@@ -372,9 +372,9 @@
         v => { this.tracks[row] = Object.assign({}, this.tracks[row], { gain: v }); this.engine.updateGains(this.tracks); this.board.draw(); },
         v => this.setTrack(row, { gain: v }, "Lautstärke geändert.", true)));
       if (t.instrument) {
-        box.appendChild(U.el("div", "section", M.BASSES.includes(t.instrument) ? "BASS" : M.DRUMS.includes(t.instrument) ? "DRUMS & EFFEKTE" : t.instrument === M.CUSTOM ? "EIGENER KLANG" : "MELODIE"));
+        box.appendChild(U.el("div", "section", M.BASSES.includes(t.instrument) ? "BASS" : M.EFFECTS.includes(t.instrument) ? "DRUMS & EFFEKTE" : t.instrument === M.CUSTOM ? "EIGENER KLANG" : "MELODIE"));
         const sounds = U.el("div", "sounds");
-        const offer = M.BASSES.includes(t.instrument) ? M.LOW_SOUNDS : M.DRUMS.includes(t.instrument) ? M.DRUMS : M.MELODIES.concat(t.sample ? [M.CUSTOM] : []);
+        const offer = M.BASSES.includes(t.instrument) ? M.LOW_SOUNDS : M.EFFECTS.includes(t.instrument) ? M.DRUMS : M.MELODIES.concat(t.sample ? [M.CUSTOM] : []);
         // An older project may still play a sound that is no longer on offer.
         for (const s of M.OLD_SOUNDS.includes(t.instrument) ? [t.instrument].concat(offer) : offer) {
           const b = U.el("button", s === t.instrument ? "on" : "", s);

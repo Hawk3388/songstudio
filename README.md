@@ -28,11 +28,11 @@ Wähle auf der Startseite **Notenspur erstellen** oder im Projekt **Spur hinzuf�
 
 Die Klangauswahl enthält das, was man für einen kompletten Song braucht:
 
-- **Bass:** **808** beginnt mit einem kurzen Tonhöhenabfall und klingt danach langsam aus. **808 Slide** gleitet in der Mitte der Note eine Oktave nach oben. **Bass** ist ein runder, gehaltener Synthbass.
+- **Bass:** **808** beginnt mit einem kurzen Tonhöhenabfall und klingt danach langsam aus. **Bass** ist ein runder, gehaltener Synthbass.
 - **Melodie:** **E-Piano**, **Gitarre**, **Pluck** (kurzer, breiter Synthesizerton), **Fläche** (schwillt an, für lange Akkorde) und **Bläser** (rutschen kurz in den Ton, für Riffs).
-- **Drums und Effekte:** **Kick**, **Clap**, **Hi-Hat**, **Hi-Hat offen** und **Crash** klingen immer ganz aus, egal wie kurz die Note ist. In Originalhöhe spielen sie auf C4. Lege für jeden Schlagzeugklang eine eigene Spur an, über **Spur hinzufügen → Drums**.
+- **Drums und Effekte:** **Kick**, **Clap**, **Hi-Hat** und **Crash** klingen immer ganz aus, egal wie kurz die Note ist. In Originalhöhe spielen sie auf C4. Lege für jeden Schlagzeugklang eine eigene Spur an, über **Spur hinzufügen → Drums**.
 
-E-Bass, Pick-Bass, Wurli und Riser stehen nicht mehr in der Auswahl. Ältere Projekte spielen sie unverändert. Projekte mit 808 Slide, Bläser oder einem Klang aus Drums und Effekte lassen sich mit Version 0.6.1 und älter nicht öffnen.
+E-Bass, Pick-Bass, Wurli, Riser, 808 Slide und Hi-Hat offen stehen nicht mehr in der Auswahl. Ältere Projekte spielen sie unverändert. Projekte mit 808 Slide, Bläser oder einem Klang aus Drums und Effekte lassen sich mit Version 0.6.1 und älter nicht öffnen.
 
 Bei den Synthesizerklängen öffnen Brillanz und Anschlag das Filter: Höhere Werte klingen heller und schärfer. Beim E-Piano wechseln je nach Anschlag die Aufnahmen. Über **Formen** regelst du Brillanz, Ausklang und Raum pro Spur. **Anschlag** bestimmt die Stärke der ausgewählten und der nächsten Noten. Beginne für eine ruhigere Melodie mit „Leise“ und betone einzelne Noten mit „Normal“ oder „Kräftig“.
 

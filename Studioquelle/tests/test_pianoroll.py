@@ -40,7 +40,7 @@ def treble(samples):
 
 
 # Drums and moving sounds have no steady pitch to measure.
-PITCHED = tuple(s for s in SOUNDS+OLD_SOUNDS if s not in DRUMS+("808 Slide","Riser"))
+PITCHED = tuple(s for s in SOUNDS+OLD_SOUNDS if s not in DRUMS+("808 Slide","Riser","Hi-Hat offen"))
 
 
 class InstrumentTests(unittest.TestCase):
@@ -149,7 +149,7 @@ class InstrumentTests(unittest.TestCase):
                 save_project(path,[lane])
                 with ZipFile(path) as archive:
                     version = json.loads(archive.read("projekt.json"))["version"]
-                if sound=="Riser":
+                if sound in ("Riser","808 Slide","Hi-Hat offen"):
                     self.assertNotIn(sound,SOUNDS)
                 self.assertEqual(version,10 if sound in NEW_SOUNDS else 7)
                 loaded, = load_project(path)
@@ -515,9 +515,11 @@ class RollTests(unittest.TestCase):
             self.assertEqual(roll.notes,original)
         offered = roll.sound.cget("values")
         self.assertEqual(tuple(offered[:len(SOUNDS)]),SOUNDS)
-        # Pick-Bass is no longer on offer, but a track that has it still shows it.
-        self.assertNotIn("Pick-Bass",offered)
-        self.assertEqual(roll.sound.get(),"Pick-Bass")
+        # These are no longer on offer, but a track that has one still shows it.
+        for sound in OLD_SOUNDS:
+            roll.set_sound(sound)
+            self.assertNotIn(sound,offered)
+            self.assertEqual(roll.sound.get(),sound)
 
     def test_edit_return_reopen(self):
         app, roll = self.app, self.roll
