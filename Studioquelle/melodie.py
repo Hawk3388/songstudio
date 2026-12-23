@@ -5,6 +5,8 @@ import numpy as np
 from scipy import signal
 from scipy.ndimage import gaussian_filter1d, median_filter
 
+import instrumente
+
 RATE = 44100
 HOP = 441
 HARMONY_HOP = 8 * HOP
@@ -150,11 +152,28 @@ def harmonic_frames(asset, start, stop):
     return median_filter(hist,size=(3,1),mode="nearest")
 
 
+@lru_cache(maxsize=32)
+def written_frames(score, frames):
+    """Pitch classes of a note track over time, known exactly and without overtones."""
+    hist = np.zeros(((frames+HOP-1)//HOP,12),np.float32)
+    for n in score:
+        first, last = n.start//HOP, min(len(hist),(n.end+HOP-1)//HOP)
+        # A chord stays in the ear for a moment, but gives way to the next one.
+        end = min(len(hist), last+50)
+        weight = (.5+.5*n.velocity/127) * np.exp(-np.maximum(0,np.arange(first,end)-last+1)/10)
+        row = hist[first:end,n.pitch%12]
+        np.maximum(row,weight,out=row)
+    return hist
+
+
 def context(tracks, voice, mode):
     if mode != "music":
         return ()
-    return tuple((t.asset,t.start,t.stop,t.offset,t.role,t.gain if t.role!="Melodievorlage" else 0)
+    # The score instead of the sound: another sound then needs no new correction.
+    return tuple((t.asset.score,t.start,max(n.end for n in t.asset.score)+50*HOP,t.offset,"Noten",t.gain)
+                 if t.exact else (t.asset,t.start,t.stop,t.offset,t.role,t.gain if t.role!="Melodievorlage" else 0)
                  for t in tracks if t.role in ("Beat","Keyboard","Melodievorlage") and not t.mute
+                 and t.instrument not in instrumente.UNPITCHED
                  and t.offset < voice.offset+voice.length and t.offset+t.length > voice.offset)
 
 
@@ -223,24 +242,32 @@ def correction_plan(voice, key, sources):
     hz, error, voiced = pitches(voice.asset,voice.start,voice.stop)
     times = voice.offset + np.arange(len(hz))*HOP
     harmony = np.zeros((len(times),12),dtype=np.float32)
+    written = np.zeros(len(times),dtype=bool)
+    heard = np.zeros(len(times),dtype=bool)
     guide = np.full(len(times),np.nan)
     confidence = np.full(len(times),np.inf)
-    for asset, start, stop, offset, role, gain in sources:
+    for source, start, stop, offset, role, gain in sources:
         rel = times-offset
         inside = (rel>=0)&(rel<stop-start)
         index = np.flatnonzero(inside)
         if not len(index):
             continue
         if role=="Melodievorlage":
-            ref, err, valid = pitches(asset,start,stop)
+            ref, err, valid = pitches(source,start,stop)
             j = np.minimum((rel[index]+HOP//2)//HOP,len(ref)-1)
             use = valid[j] & (err[j]<.12) & (err[j]<confidence[index])
             guide[index[use]] = 69+12*np.log2(ref[j[use]]/440)
             confidence[index[use]] = err[j[use]]
+        elif role=="Noten":
+            hist = written_frames(source,stop)
+            rows = hist[np.minimum((rel[index]+start)//HOP,len(hist)-1)]
+            harmony[index] += rows * 10**(gain/20)
+            written[index] |= rows.any(axis=1)
         else:
-            hist = harmonic_frames(asset,start,stop)
-            j = np.minimum((rel[index]+HARMONY_HOP//2)//HARMONY_HOP,len(hist)-1)
-            harmony[index] += hist[j] * 10**(gain/20)
+            hist = harmonic_frames(source,start,stop)
+            rows = hist[np.minimum((rel[index]+HARMONY_HOP//2)//HARMONY_HOP,len(hist)-1)]
+            harmony[index] += rows * 10**(gain/20)
+            heard[index] |= rows.any(axis=1)
     midi = 69+12*np.log2(np.maximum(1,hz)/440)
     # Stabilize target selection around semitone boundaries, separately per phrase.
     centre = midi.copy()
@@ -254,10 +281,11 @@ def correction_plan(voice, key, sources):
     salience = np.take_along_axis(harmony,candidates%12,axis=1)
     peak = harmony.max(axis=1,keepdims=True)
     evidence = (peak>.01) & (salience>=.45*peak) & (dist<=1.05+1.95*(voice.strength/100)**3)
-    if voice.strength < 100:
-        # Keep a close, already in-tune voice even if a different chord
-        # tone dominates the accompaniment.
-        evidence &= (dist <= .76) & (dist <= np.abs(centre-np.rint(centre))[:,None]+.28)
+    # Keep a close, already in-tune voice even if a different chord
+    # tone dominates the accompaniment. Written notes give the key as well,
+    # so even a hard correction need not draw a melody to the notes of the chord.
+    gentle = (voice.strength < 100) | (written & ~heard)
+    evidence &= ~gentle[:,None] | ((dist <= .76) & (dist <= np.abs(centre-np.rint(centre))[:,None]+.28))
     if voice.key>=0:
         evidence &= allowed
     local = evidence.any(axis=1) & voiced
@@ -374,4 +402,5 @@ def apply_contour(samples, hz, voiced, ratio, hop=HOP, formant=1.0):
 def clear_cache():
     pitches.cache_clear()
     harmonic_frames.cache_clear()
+    written_frames.cache_clear()
 

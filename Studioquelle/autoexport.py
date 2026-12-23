@@ -7,7 +7,8 @@ import numpy as np
 import soundfile as sf
 
 import effekte
-from mischpult import Mixer, RATE, atomic_file, export
+import instrumente
+from mischpult import KEYS, Mixer, RATE, atomic_file, export, music_key
 import vorhoeren
 
 
@@ -163,6 +164,14 @@ def export_mix(path, tracks, mixer, cached=None, status=lambda message: None, pr
                                    melodie_stellen="auto",
                                    klarer_mix=True, zerr_stellen=[], ballern_stellen=[],
                                    hall=0., klang_wie_original=.48, abschnitt_klang=.35)
+                    if any(t.exact for t in backing):
+                        # The key follows from the notes. Without a beat they also set the tuning.
+                        parts = [t._replace_clips((c,)) for t in backing for c in t.takes()]
+                        key = music_key(parts)
+                        if key:
+                            options["tonart"] = KEYS[key]
+                        if all(t.exact or t.instrument in instrumente.UNPITCHED for t in backing):
+                            options["stimmung_cent"] = 0.
                     def render(temp):
                         processor.process(inputs, options, extra_vocals=extra, out_name="Mix",
                                           inst_path=str(folder / "musik.wav"), voc_path=str(folder / "vorlage.wav"),

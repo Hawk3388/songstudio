@@ -168,6 +168,11 @@ class Track:
         """What renders the notes: a sound name or the imported Sample."""
         return self.sample if self.instrument == instrumente.CUSTOM else self.instrument
 
+    @property
+    def exact(self):
+        """Whether the notes of this track are the tones one hears. An own sound can be anything."""
+        return bool(self.instrument) and self.instrument not in instrumente.UNPITCHED + (instrumente.CUSTOM,)
+
     @cached_property
     def notes(self):
         # A track never changes, so its notes are worked out once.
@@ -341,12 +346,26 @@ def chroma(asset, start, stop):
 
 
 def music_key(backing):
-    hist = sum((chroma(t.asset, t.start, t.stop) for t in backing), np.zeros(12))
+    """Key of the accompaniment: from the written notes of note tracks, else from the sound."""
+    written = np.zeros(12)
+    heard = np.zeros(12)
+    for t in backing:
+        if t.exact:
+            for n in t.asset.score:
+                # One second of a note weighs as much as one second of analysed sound.
+                written[n.pitch % 12] += max(0, min(n.end, t.stop)-max(n.start, t.start)) / 4096
+        elif t.instrument not in instrumente.UNPITCHED:
+            heard += chroma(t.asset, t.start, t.stop)
+    hist = written + heard
     if hist.sum() < 2 or (hist > hist.max() * .10).sum() < 3:
         return 0
-    scores = [np.corrcoef(hist, np.roll(profile, root))[0, 1]
-              for profile in (MAJOR, MINOR) for root in range(12)]
-    best = int(np.argmax(scores))
+    scores = np.array([np.corrcoef(hist, np.roll(profile, root))[0, 1]
+                       for profile in (MAJOR, MINOR) for root in range(12)])
+    fits = scores.copy()
+    if written.any():
+        # Written notes are certain, so a key that contains them comes first.
+        fits += [written[melodie.scale_notes(key)].sum() / written.sum() for key in range(1, 25)]
+    best = int(np.argmax(fits))
     return best + 1 if scores[best] >= .53 else 0
 
 
@@ -404,7 +423,10 @@ class Mixer:
                 length = max(length, t.offset+t.length+effekte.tail(t.hall,t.choir))
         mix = np.zeros((length, 2), dtype="float32")
         backing = [t for t in musical if t.role != "Gesang" and not t.mute]
-        beat = [t for t in backing if t.role == "Beat"] or backing
+        # A recorded keyboard only sets the key when there is no beat.
+        beat = [t for t in backing if t.role == "Beat" or t.exact]
+        if not any(t.role == "Beat" for t in beat):
+            beat = backing
         key = music_key(beat)
         # Keep the musical reference when a vocal is soloed for comparison.
         if music is None and any(t.role == "Gesang" and t.balance and not t.dry for t in audible):

@@ -1404,7 +1404,7 @@ class Studio(Arrangement):
             if guide:
                 lines.append(f"Vorlage {round(100*guide/voiced)} %")
             if local:
-                lines.append(f"Instrumental {round(100*local/voiced)} %")
+                lines.append(f"Begleitung {round(100*local/voiced)} %")
             if not (guide or local):
                 lines.append("Tonart als Ziel")
         self.hint.config(text="  ·  ".join(lines))
