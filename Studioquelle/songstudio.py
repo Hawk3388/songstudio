@@ -1565,6 +1565,15 @@ class Studio(Arrangement):
         window.present(source)
 
     def tick(self):
+        # Playback, finished mixes and the display depend on this clock.
+        # An error in one round must never stop it.
+        try:
+            self.advance()
+        finally:
+            if not self.closed:
+                self.tick_job = self.root.after(50,self.tick)
+
+    def advance(self):
         if self.closed:
             return
         while not self.results.empty():
@@ -1598,7 +1607,6 @@ class Studio(Arrangement):
             if self.transport.finished.is_set():
                 self.stop()
         self.paint_meter()
-        self.tick_job = self.root.after(50,self.tick)
 
     def paint_meter(self):
         mode=self.transport.mode

@@ -529,7 +529,7 @@ class PianoRoll(tk.Frame):
         return RULER+(self.top-pitch)*ROW
 
     def hit(self, e):
-        if e.x<KEY or e.y<RULER:
+        if e.x<KEY or e.y<RULER or self.top is None:
             return None
         pitch = self.pitch(e.y)
         return next((n for n in reversed(self.notes) if n.pitch==pitch and
@@ -582,7 +582,7 @@ class PianoRoll(tk.Frame):
             return
         self.canvas.focus_set()
         self.drag = None
-        if time.monotonic() < self.quiet_until:
+        if self.top is None or time.monotonic() < self.quiet_until:
             return
         if e.y<RULER:
             if e.x<KEY:
@@ -933,6 +933,8 @@ class PianoRoll(tk.Frame):
         self.loop.config(text="Loop an" if app.loop else "Loop",
                          style=self.play.cget("style") if app.loop else self.app.loop_style)
         c = self.canvas
+        if self.top is None:
+            return  # Just opened: the first drawing is still to come.
         x = self.x(frame)
         if playing and follow and self.chase and not self.drag and not KEY<=x<c.winfo_width():
             self.start = max(0,int(frame/self.beat))

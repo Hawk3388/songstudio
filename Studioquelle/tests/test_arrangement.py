@@ -544,6 +544,41 @@ class ArrangementTests(unittest.TestCase):
         self.assertAlmostEqual(app.cursor/RATE,.5,delta=.05)
         app.roll.leave()
 
+    def test_the_clock_survives_opening_notes_and_errors(self):
+        from instrumente import Note
+        app = self.studio
+        lane = Track.instrument_track("Bass 1","Bass").with_notes([Note(0,2*RATE,40)])
+        app.reset_project((app.tracks[0],lane),None)
+        self.root.update_idletasks()
+        self.drain()
+        self.addCleanup(lambda:app.roll and app.roll.leave())
+        def tick():
+            before = app.tick_job
+            app.root.after_cancel(before)
+            app.tick()
+            self.assertNotEqual(app.tick_job,before)
+        with (patch("transport.audio_rate",return_value=(RATE,2)), patch("transport.sd.OutputStream"),
+              patch("pianoroll.sd.play"), patch("pianoroll.sd.stop")):
+            app.play()
+            app.transport.position = RATE
+            app.open_roll(1,RATE,True)
+            # The clock can come round before the notes were drawn for the first time.
+            self.assertIsNone(app.roll.top)
+            tick()
+            self.root.update()
+            app.roll.edit([Note(0,RATE,43)])
+            app.roll.leave()
+            app.stop()
+            # An error in one round loses neither the clock nor the finished mix.
+            with patch.object(app,"paint_meter",side_effect=ValueError), self.assertRaises(ValueError):
+                app.tick()
+            app.play()
+            limit = time.monotonic()+10
+            while app.transport.mode != "play" and time.monotonic() < limit:
+                self.root.update()
+            self.assertEqual(app.transport.mode,"play")
+            app.stop()
+
     def test_menus_and_dialogs_stay_on_the_monitor_of_the_window(self):
         import oberflaeche
         app = self.studio
