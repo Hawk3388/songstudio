@@ -31,7 +31,7 @@ const fs = require('fs');
   const own = tracks.findIndex(t => t.sample);
   tracks[own] = Object.assign({}, tracks[own], { sample: Object.assign({}, tracks[own].sample, { root: 55 }) });
   // A note clip moved in the browser keeps its place in the desktop app.
-  let extra = M.withContent(M.makeTrack({ name: 'Aus dem Web', role: 'Keyboard', instrument: 'Bläser' }), [], [[44100, 66150, 64, 96, [[0, 0], [40, 80], [100, 30]]]]);
+  let extra = M.withContent(M.makeTrack({ name: 'Aus dem Web', role: 'Keyboard', instrument: 'Zerrgitarre' }), [], [[44100, 66150, 64, 96, [[0, 0], [40, 80], [100, 30]]]]);
   extra = M.moveClip(extra, 0, 3 * 88200 + 500);
   const parts = F.saveSongstudio(tracks.concat([extra]), assets);
   fs.writeFileSync(process.argv[3], Buffer.concat(parts.map(p => Buffer.from(p.buffer, p.byteOffset, p.byteLength))));
@@ -80,7 +80,7 @@ def main():
         assert [(n.start, n.pitch) for n in tracks[3].notes] == [(3*88200+500+44100, 64)], tracks[3].notes
         assert [(c.offset, c.end) for c in tracks[3].clips] == [(3*88200+500, 4*88200+500)]
         assert [(c.offset, c.end) for c in tracks[2].clips] == [(0, 22050), (132300, 198450)]
-        assert tracks[3].instrument == "Bläser" and tracks[3].notes[0].curve == ((0, 0), (40, 80), (100, 30))
+        assert tracks[3].instrument == "Zerrgitarre" and tracks[3].notes[0].curve == ((0, 0), (40, 80), (100, 30))
         assert tracks[2].notes[1].curve == ((0, 20), (100, 90))
     print("Austausch Desktop ⇄ Web: OK")
 

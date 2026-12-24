@@ -7,13 +7,14 @@
   const ROLES = ["Beat", "Gesang", "Keyboard", "Melodievorlage"];
   // Same sounds as Studioquelle/instrumente.py. OLD_SOUNDS only play in older projects.
   const LOW_SOUNDS = ["808", "Bass"];
-  const MELODIES = ["E-Piano", "Gitarre", "Pluck", "Fläche", "Bläser"];
+  const MELODIES = ["E-Piano", "Gitarre", "E-Gitarre", "Zerrgitarre", "Pluck", "Fläche", "Bläser"];
   const DRUMS = ["Kick", "Clap", "Hi-Hat", "Crash"];
   const SOUNDS = LOW_SOUNDS.concat(MELODIES, DRUMS);
   const OLD_SOUNDS = ["E-Bass", "Pick-Bass", "Wurli", "Riser", "808 Slide", "Hi-Hat offen"];
   const BASSES = LOW_SOUNDS.concat(["E-Bass", "Pick-Bass", "808 Slide"]);
   const EFFECTS = DRUMS.concat(["Hi-Hat offen", "Riser"]);  // the drum group with its older sounds
   const NEW_SOUNDS = ["808 Slide", "Bläser", "Riser", "Hi-Hat offen"].concat(DRUMS);
+  const ELECTRIC = ["E-Gitarre", "Zerrgitarre"];  // new in 0.9.0
   // An imported snippet played at any pitch, as in Studioquelle/instrumente.py.
   // The track keeps it as sample: {asset, root, cents, name}.
   const CUSTOM = "Eigener Klang";
@@ -361,7 +362,7 @@
   }
 
   const api = {
-    RATE, ROLES, LOW_SOUNDS, BASSES, MELODIES, DRUMS, EFFECTS, SOUNDS, OLD_SOUNDS, NEW_SOUNDS, CUSTOM, SAMPLE_SECONDS, DEFAULT_TIMBRE, LOW, HIGH, uid, noteName, makeTrack, clipEnd,
+    RATE, ROLES, LOW_SOUNDS, BASSES, MELODIES, DRUMS, EFFECTS, SOUNDS, OLD_SOUNDS, NEW_SOUNDS, ELECTRIC, CUSTOM, SAMPLE_SECONDS, DEFAULT_TIMBRE, LOW, HIGH, uid, noteName, makeTrack, clipEnd,
     assetIds, detectRoot, prepareSample,
     section, noteSection, withCurve, clipCurve, copyRange, splice, split, trim, moveClip, shiftTrack, paste, trackEnd,
     trackStart, duration, edges, retime, sameContent, audible, withContent, noteBlocks, retimeTrack, barOf,

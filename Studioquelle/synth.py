@@ -1,4 +1,4 @@
-"""Band-limited subtractive synthesizer for basses, leads, drums and risers.
+"""Band-limited synthesizer for basses, leads, electric guitars, drums and risers.
 
 Every filter position has its own wavetable, built from the exact harmonics of
 the played key. The filter moves by fading between neighbouring tables, so it
@@ -13,7 +13,7 @@ BLOCK = 2**16
 STEPS = 48
 # Drums ring out in full however short the tile is. Seconds at the default decay.
 DRUMS = {"Kick":.42, "Clap":.45, "Hi-Hat":.12, "Hi-Hat offen":.5, "Crash":2.6}
-SOUNDS = ("Bass","808","808 Slide","Pluck","Fläche","Bläser","Riser")+tuple(DRUMS)
+SOUNDS = ("Bass","808","808 Slide","Pluck","Fläche","Bläser","Riser","E-Gitarre","Zerrgitarre")+tuple(DRUMS)
 
 
 def frequency(pitch):
@@ -179,6 +179,87 @@ def brass(hz, t, brightness, velocity):
     return .235*(261.6/hz)**.1*body, .003
 
 
+def string(hz, t, tone, pickup, places, takes):
+    """A plucked steel string in front of a pickup.
+
+    High partials die away first. That only takes a few snapshots of the wave,
+    spaced ever wider in time. Each take is (cents, phase), one channel per take.
+    """
+    k = np.arange(1,min(120,max(1,int(16000/hz)))+1)
+    x = k*hz/pickup
+    # Where the pick and the pickup sit decides which partials are weak.
+    start = (np.sin(np.pi*k*places[0])*np.sin(np.pi*k*places[1])+.1*(-1.)**k)/k**(1/min(1.4,max(.8,tone**.3)))
+    start /= np.sqrt((1-x*x)**2+(x/1.3)**2)
+    start *= 1/np.sqrt(np.sum(start**2))
+    rate = (1+.05*k+.005*k*k)/(2.7*(196/hz)**.4)
+    times = np.concatenate(([0],np.geomspace(.004,max(1.,t[-1]+.01),31)))
+    size = max(1024,2**int(np.ceil(np.log2(8*len(k)))))
+    spectrum = np.zeros((len(times),size//2+1),complex)
+    spectrum[:,1:len(k)+1] = -.5j*size*start*np.exp(-times[:,None]*rate)
+    waves = np.fft.irfft(spectrum,size,axis=1).astype(np.float32)
+    waves = np.concatenate((waves,waves[:,:1]),axis=1).ravel()
+    row = np.interp(t,times,np.arange(len(times)))
+    lower = np.minimum(row.astype(np.int64),len(times)-2)
+    fade = (row-lower).astype(np.float32)
+    # A plucked string starts a touch sharp.
+    turns = hz*(t-.0002*np.expm1(-t/.05))
+    out = np.empty((len(t),len(takes)),np.float32)
+    for channel, (cents, phase) in enumerate(takes):
+        at = (phase+turns*2**(cents/1200))%1*size
+        index = at.astype(np.int64)
+        between = (at-index).astype(np.float32)
+        index += lower*(size+1)
+        near = waves[index]*(1-between)+waves[index+1]*between
+        index += size+1
+        out[:,channel] = near+(waves[index]*(1-between)+waves[index+1]*between-near)*fade
+    return out*(.72+.28*np.exp(-t/.07))[:,None].astype(np.float32)
+
+
+def clean_guitar(hz, t, brightness, velocity):
+    tone = opened(brightness,velocity)
+    # The string itself in the middle, two slightly detuned ones make it shimmer.
+    middle, left, right = string(hz,t,tone,4300*tone**.6,(.14,.21),((0,0),(-3.1,.02),(3.4,.98))).T
+    body = np.stack((middle+.42*left,middle+.42*right),1)
+    pick = noise(53,len(t),(1400,7000),.0026)*.42*min(1.7,tone**.7)
+    body[:len(pick)] += pick[:,None]
+    return .2*(261.6/hz)**.1*np.tanh(.8*body)/.8, .0012
+
+
+def driven_guitar(hz, t, brightness, velocity):
+    """The bare strings, played twice. The amplifier follows for the whole chord, see amp()."""
+    tone = opened(brightness,velocity)
+    body = string(hz,t,tone,2900*tone**.5,(.24,.3),((-1.7,0),(1.9,.08)))
+    late = round(.007*RATE)
+    body[:,1] = np.concatenate((np.zeros(min(late,len(t)),np.float32),body[:max(0,len(t)-late),1]))
+    for channel, (seed, start) in enumerate(((57,0),(58,late))):
+        pick = noise(seed,max(0,len(t)-start),(900,4500),.004)*.5
+        body[start:start+len(pick),channel] += pick
+    return .25*(196/hz)**.1*body, .001
+
+
+def peak(freq, db, q):
+    """Bell equalizer as a second order section."""
+    a, w = 10**(db/40), 2*np.pi*freq/RATE
+    alpha = np.sin(w)/(2*q)
+    b = np.array((1+alpha*a,-2*np.cos(w),1-alpha*a,1+alpha/a,-2*np.cos(w),1-alpha/a))
+    return (b/b[3])[None]
+
+
+def amp(strings, brightness):
+    """A crunchy tube amplifier with its speaker, for all strings of a chord together."""
+    tight = signal.sosfilt(signal.butter(1,130,"highpass",fs=RATE,output="sos"),strings,axis=0)
+    # Four times the rate, so that the new overtones do not fold back.
+    x = signal.resample_poly(tight,4,1,axis=0)
+    bias = .22
+    x = np.tanh(15*x+bias)-np.tanh(bias)
+    x = signal.resample_poly(x,1,4,axis=0)[:len(strings)]
+    top = min(9000,4700*2**((brightness-55)/45))
+    for sos in (signal.butter(2,85,"highpass",fs=RATE,output="sos"), peak(420,-3,.8), peak(2500,5,.9),
+                signal.butter(4,top,"lowpass",fs=RATE,output="sos")):
+        x = signal.sosfilt(sos,x,axis=0)
+    return (.17*(x+.28*x[:,::-1])).astype(np.float32)
+
+
 def riser(hz, t, brightness, velocity, hold):
     """Noise and a tone climb until the tile ends, whatever its length."""
     tone = opened(brightness,velocity)
@@ -249,6 +330,7 @@ def voice(sound, pitch, frames, velocity, brightness, release=0):
         render = slide808 if sound == "808 Slide" else riser
         body, attack = render(frequency(pitch),t,brightness,velocity,max(1,frames-release)/RATE)
         return body.reshape(frames,-1), attack
-    render = {"Bass":bass,"808":sub808,"Pluck":pluck,"Fläche":pad,"Bläser":brass}[sound]
+    render = {"Bass":bass,"808":sub808,"Pluck":pluck,"Fläche":pad,"Bläser":brass,
+              "E-Gitarre":clean_guitar,"Zerrgitarre":driven_guitar}[sound]
     body, attack = render(frequency(pitch),t,brightness,velocity)
     return body.reshape(frames,-1), attack

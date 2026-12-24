@@ -29,10 +29,12 @@ Wähle auf der Startseite **Notenspur erstellen** oder im Projekt **Spur hinzuf�
 Die Klangauswahl enthält das, was man für einen kompletten Song braucht:
 
 - **Bass:** **808** beginnt mit einem kurzen Tonhöhenabfall und klingt danach langsam aus. **Bass** ist ein runder, gehaltener Synthbass.
-- **Melodie:** **E-Piano**, **Gitarre**, **Pluck** (kurzer, breiter Synthesizerton), **Fläche** (schwillt an, für lange Akkorde) und **Bläser** (rutschen kurz in den Ton, für Riffs).
+- **Melodie:** **E-Piano**, **Gitarre** (Nylonsaiten), **E-Gitarre** (clean), **Zerrgitarre** (E-Gitarre mit verzerrtem Verstärker), **Pluck** (kurzer, breiter Synthesizerton), **Fläche** (schwillt an, für lange Akkorde) und **Bläser** (rutschen kurz in den Ton, für Riffs).
 - **Drums und Effekte:** **Kick**, **Clap**, **Hi-Hat** und **Crash** klingen immer ganz aus, egal wie kurz die Note ist. In Originalhöhe spielen sie auf C4. Lege für jeden Schlagzeugklang eine eigene Spur an, über **Spur hinzufügen → Drums**.
 
-E-Bass, Pick-Bass, Wurli, Riser, 808 Slide und Hi-Hat offen stehen nicht mehr in der Auswahl. Ältere Projekte spielen sie unverändert. Projekte mit 808 Slide, Bläser oder einem Klang aus Drums und Effekte lassen sich mit Version 0.6.1 und älter nicht öffnen.
+E-Bass, Pick-Bass, Wurli, Riser, 808 Slide und Hi-Hat offen stehen nicht mehr in der Auswahl. Ältere Projekte spielen sie unverändert. Projekte mit 808 Slide, Bläser oder einem Klang aus Drums und Effekte lassen sich mit Version 0.6.1 und älter nicht öffnen. Projekte mit E-Gitarre oder Zerrgitarre lassen sich mit Version 0.8.2 und älter nicht öffnen.
+
+Bei der Zerrgitarre laufen alle gleichzeitigen Noten durch einen gemeinsamen Verstärker. Am besten klingen Powerchords aus Grundton, Quinte und Oktave, zum Beispiel E2, H2 und E3. **Brillanz** unter **Formen** macht den Klang schärfer oder dunkler.
 
 Bei den Synthesizerklängen öffnen Brillanz und Anschlag das Filter: Höhere Werte klingen heller und schärfer. Beim E-Piano wechseln je nach Anschlag die Aufnahmen. Über **Formen** regelst du Brillanz, Ausklang und Raum pro Spur. **Anschlag** bestimmt die Stärke der ausgewählten und der nächsten Noten. Beginne für eine ruhigere Melodie mit „Leise“ und betone einzelne Noten mit „Normal“ oder „Kräftig“.
 

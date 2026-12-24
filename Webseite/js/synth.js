@@ -25,7 +25,7 @@
     if (sound === M.CUSTOM) return .045 + 1.35 * Math.pow(timbre[1] / 100, 2);
     if (DRUMS[sound]) return DRUMS[sound] * Math.pow(2, (timbre[1] - 40) / 40);
     const base = { "808 Slide": .1, "Bläser": .16, "Riser": .05, "Bass": .06, "808": .12, "E-Bass": .08, "Pick-Bass": .07, "E-Piano": .35, "Wurli": .25,
-      "Gitarre": .3, "Pluck": .25, "Fläche": .9 }[sound] || .2;
+      "Gitarre": .3, "E-Gitarre": .22, "Zerrgitarre": .13, "Pluck": .25, "Fläche": .9 }[sound] || .2;
     return base * Math.pow(2, (timbre[1] - 40) / 22);
   }
 
@@ -404,13 +404,15 @@
     const buffer = ctx.createBuffer(1, length, RATE);
     const data = buffer.getChannelData(0);
     const period = RATE / hz;
-    const n = Math.max(2, Math.floor(period));
-    const frac = period - n;
     const sustain = kind === "Gitarre" ? 3.2 : kind === "E-Bass" ? 5 : 3.8;
     const t60 = sustain * Math.pow(261.6 / hz, kind === "Gitarre" ? .45 : .2);
     const loss = Math.pow(10, -3 / (t60 * hz));
     const bright = clamp((kind === "E-Bass" ? .35 : kind === "Pick-Bass" ? .75 : .6) * Math.sqrt(tone), .08, .98);
-    const line = new Float32Array(n + 2);
+    // Averaging filter with a tuned fractional delay keeps high notes in pitch:
+    // line length - damping + fraction is exactly one period.
+    const damping = clamp(.5 - bright * .1, .38, .5);
+    const line = new Float32Array(Math.max(2, Math.floor(period + damping - .2)));
+    const frac = period + damping - line.length;
     let seed = (Math.round(hz * 1000) ^ 0x5bd1e995) & 0x7fffffff, low = 0;
     for (let i = 0; i < line.length; i++) {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
@@ -421,8 +423,6 @@
     for (let i = 0; i < line.length; i++) mean += line[i];
     mean /= line.length;
     for (let i = 0; i < line.length; i++) line[i] -= mean;
-    // Averaging filter with a tuned fractional delay keeps high notes in pitch.
-    const damping = clamp(.5 - bright * .1, .38, .5);
     const ap = (1 - frac) / (1 + frac);
     let idx = 0, apIn = 0, apOut = 0, env = 1;
     const stopAt = Math.round(held * RATE), fade = Math.exp(-4 / Math.max(1, rel * RATE));
@@ -449,7 +449,129 @@
     if (kind === "Pick-Bass") tick(ctx, out, when, 1500, 6000, .002, .1 * Math.sqrt(tone));
   }
 
+  const strings = new Map();
+
+  /** Snapshots of a plucked steel string: high partials die away first. As in Studioquelle/synth.py. */
+  function stringWaves(hz, tone, pickup, places, seconds) {
+    const key = [hz, tone, pickup, places[0], seconds].map(v => v.toFixed(3)).join();
+    if (strings.has(key)) return strings.get(key);
+    const count = Math.min(120, Math.max(1, Math.floor(16000 / hz)));
+    const size = Math.max(1024, Math.pow(2, Math.ceil(Math.log2(8 * count))));
+    const times = [0];
+    const longest = Math.max(1, seconds + .01);
+    for (let i = 0; i < 31; i++) times.push(.004 * Math.pow(longest / .004, i / 30));
+    const start = new Float64Array(count + 1), rate = new Float64Array(count + 1);
+    const slope = 1 / Math.min(1.4, Math.max(.8, Math.pow(tone, .3)));
+    let sum = 0;
+    for (let k = 1; k <= count; k++) {
+      const x = k * hz / pickup;
+      start[k] = (Math.sin(Math.PI * k * places[0]) * Math.sin(Math.PI * k * places[1]) + (k % 2 ? -.1 : .1)) / Math.pow(k, slope)
+        / Math.sqrt(Math.pow(1 - x * x, 2) + Math.pow(x / 1.3, 2));
+      rate[k] = (1 + .05 * k + .005 * k * k) / (2.7 * Math.pow(196 / hz, .4));
+      sum += start[k] * start[k];
+    }
+    const sine = new Float64Array(size);
+    for (let i = 0; i < size; i++) sine[i] = Math.sin(2 * Math.PI * i / size) / Math.sqrt(sum);
+    const waves = new Float32Array(times.length * (size + 1));
+    times.forEach((t, row) => {
+      const at = row * (size + 1);
+      for (let k = 1; k <= count; k++) {
+        const a = start[k] * Math.exp(-t * rate[k]);
+        if (Math.abs(a) < 1e-4) continue;
+        for (let i = 0, p = 0; i < size; i++, p = (p + k) & (size - 1)) waves[at + i] += a * sine[p];
+      }
+      waves[at + size] = waves[at];
+    });
+    const result = { waves, size, times };
+    strings.set(key, result);
+    if (strings.size > 160) strings.delete(strings.keys().next().value);
+    return result;
+  }
+
+  /** Read the snapshots at the played pitch, one take per call, starting `late` samples in. */
+  function pluckString(data, { waves, size, times }, hz, cents, phase, level, late = 0) {
+    const speed = hz * Math.pow(2, cents / 1200);
+    let row = 0;
+    for (let i = late; i < data.length; i++) {
+      const t = (i - late) / RATE;
+      while (row < times.length - 2 && t >= times[row + 1]) row++;
+      const fade = Math.min(1, (t - times[row]) / (times[row + 1] - times[row]));
+      const turns = phase + speed * (t + .0002 * (1 - Math.exp(-t / .05)));
+      const at = (turns - Math.floor(turns)) * size, k = Math.min(size - 1, Math.floor(at)), f = at - k;
+      const a = row * (size + 1) + k, b = a + size + 1;
+      const near = waves[a] + (waves[a + 1] - waves[a]) * f;
+      const far = waves[b] + (waves[b + 1] - waves[b]) * f;
+      data[i] += level * (near + (far - near) * fade) * (.72 + .28 * Math.exp(-t / .07));
+    }
+  }
+
+  function electric(ctx, out, hz, when, end, vel, timbre, rel, driven) {
+    // Rounded a little, so that notes of similar touch and length share their waves.
+    const tone = Math.pow(2, Math.round(Math.log2(opened(timbre[0], vel)) * 8) / 8), seconds = end - when + rel * 1.6;
+    const longest = Math.pow(2, Math.ceil(Math.log2(Math.max(1, seconds))));
+    const buffer = ctx.createBuffer(2, Math.ceil(seconds * RATE), RATE);
+    const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+    const waves = driven ? stringWaves(hz, tone, 2900 * Math.sqrt(tone), [.24, .3], longest) :
+      stringWaves(hz, tone, 4300 * Math.pow(tone, .6), [.14, .21], longest);
+    if (driven) {
+      // Played twice, once for each side. The amplifier follows for the whole chord.
+      pluckString(left, waves, hz, -1.7, 0, 1);
+      pluckString(right, waves, hz, 1.9, .08, 1, Math.round(.007 * RATE));
+    } else {
+      pluckString(left, waves, hz, 0, 0, 1);
+      right.set(left);
+      pluckString(left, waves, hz, -3.1, .02, .42);
+      pluckString(right, waves, hz, 3.4, .98, .42);
+      for (const d of [left, right]) for (let i = 0; i < d.length; i++) d[i] = Math.tanh(.8 * d[i]) / .8;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const vca = ctx.createGain();
+    const level = vel / 96 * (driven ? .25 * Math.pow(196 / hz, .1) : .2 * Math.pow(261.6 / hz, .1));
+    vca.gain.setValueAtTime(0, when);
+    vca.gain.linearRampToValueAtTime(level, when + .001);
+    vca.gain.setValueAtTime(level, end);
+    vca.gain.setTargetAtTime(0, end, rel / 4);
+    src.connect(vca).connect(out);
+    src.start(when);
+    src.stop(when + seconds);
+    if (driven) tick(ctx, out, when, 900, 4500, .004, .125 * vel / 96);
+    else tick(ctx, out, when, 1400, 7000, .0026, .084 * Math.min(1.7, Math.pow(tone, .7)) * vel / 96);
+  }
+
+  /** The crunchy amplifier with its speaker, for all strings that sound together. */
+  function amp(ctx, out, brightness) {
+    const filter = (type, freq, q, gain) => {
+      const f = ctx.createBiquadFilter();
+      f.type = type; f.frequency.value = freq; f.Q.value = q; f.gain.value = gain || 0;
+      return f;
+    };
+    const input = ctx.createGain();
+    input.channelCount = 2; input.channelCountMode = "explicit";
+    const tube = ctx.createWaveShaper(), curve = new Float32Array(8193), bias = .22;
+    for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh(15 * (i / 4096 - 1) * 2 + bias) - Math.tanh(bias);
+    tube.curve = curve; tube.oversample = "4x";
+    const half = ctx.createGain();
+    half.gain.value = .5;  // the curve covers inputs from -2 to 2
+    const top = Math.min(9000, 4700 * Math.pow(2, (brightness - 55) / 45));
+    const chain = [filter("highpass", 130, -3), half, tube, filter("highpass", 85, -3), filter("peaking", 420, .8, -3),
+      filter("peaking", 2500, .9, 5), filter("lowpass", top, -5.33), filter("lowpass", top, 2.32)];
+    let node = input;
+    for (const next of chain) node = node.connect(next);
+    const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2);
+    node.connect(split);
+    for (const [from, to, level] of [[0, 0, .17], [1, 1, .17], [0, 1, .0476], [1, 0, .0476]]) {
+      const g = ctx.createGain();
+      g.gain.value = level;
+      split.connect(g, from).connect(merge, 0, to);
+    }
+    merge.connect(out);
+    return input;
+  }
+
   const VOICES = {
+    "E-Gitarre": (c, o, h, w, e, v, t, r) => electric(c, o, h, w, e, v, t, r, false),
+    "Zerrgitarre": (c, o, h, w, e, v, t, r) => electric(c, o, h, w, e, v, t, r, true),
     "Pluck": pluck, "Fläche": pad, "Bass": bass, "808": sub808,
     "808 Slide": slide808, "Bläser": brass, "Riser": riser,
     "E-Piano": (c, o, h, w, e, v, t, r) => epiano(c, o, h, w, e, v, t, r, false),
@@ -492,8 +614,59 @@
     src.stop(end + rel);
   }
 
+  /** The volume behind the amplifier: it evens out what comes in, so curve and touch act after it. */
+  function amplified(ctx, out, when, seconds, vel, timbre, curve) {
+    const g = ctx.createGain(), touch = Math.pow(vel / 96, .6);
+    if (curve && curve.length) g.gain.setValueCurveAtTime(root.SW.curve.gains(curve).map(v => v * touch), when, Math.max(.02, seconds));
+    else g.gain.value = touch;
+    g.connect(out);
+    return amp(ctx, g, timbre[0]);
+  }
+
+  /** All strings of a track through one amplifier, as in Studioquelle/instrumente.amplified. */
+  function band(ctx, out, notes, at, timbre) {
+    const hop = 256, rel = release("Zerrgitarre", timbre), count = Math.ceil(ctx.length / hop) + 1;
+    const total = new Float32Array(count), level = new Float32Array(count), heard = new Float32Array(count), touch = new Float32Array(count);
+    const spans = notes.map(([s, e, p, v, curve]) => {
+      const first = Math.floor((s - at) / hop), last = Math.min(count, Math.ceil((e - at + rel * 1.6 * RATE) / hop) + 1);
+      const gain = curve && curve.length ? root.SW.curve.level(curve) : null, heights = new Float32Array(last - first);
+      for (let i = first; i < last; i++) {
+        const t = (i * hop - (s - at)) / RATE, over = Math.max(0, (i * hop - (e - at)) / RATE);
+        const power = v / 96 * Math.pow(196 / hzOf(p), .1) * Math.exp(-Math.max(0, t) * .5 - over * 4 / rel) + 1e-9;
+        const c = gain ? gain(clamp((i * hop - (s - at)) / (e - s), 0, 1)) : 1;
+        heights[i - first] = c;
+        // A silent string does not turn down the others.
+        total[i] += power; heard[i] += power * c; level[i] += power * c * c; touch[i] += power * Math.pow(v / 96, .6);
+      }
+      return { first, heights, curved: !!gain };
+    });
+    const post = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      level[i] = total[i] ? level[i] / Math.max(heard[i], 1e-12) : 1;
+      post[i] = level[i] * (total[i] ? touch[i] / total[i] : 1);
+    }
+    const g = ctx.createGain();
+    g.gain.setValueCurveAtTime(post, 0, (count - 1) * hop / RATE);
+    g.connect(out);
+    const input = amp(ctx, g, timbre[0]);
+    const mixed = spans.some(s => s.curved);
+    return spans.map(({ first, heights }) => {
+      const own = ctx.createGain();
+      own.isAmp = true;
+      own.connect(input);
+      // Only the difference to the common volume acts in front of the amplifier.
+      if (mixed && heights.length > 1) {
+        const pre = heights.map((c, i) => c / Math.max(level[first + i], 1e-4));
+        own.gain.setValueCurveAtTime(pre, first * hop / RATE, (heights.length - 1) * hop / RATE);
+      }
+      return own;
+    });
+  }
+
   function voice(ctx, out, sound, pitch, when, seconds, vel, timbre, sample = null, curve = null) {
-    if (curve && curve.length) {
+    if (sound === "Zerrgitarre") {
+      if (!out.isAmp) out = amplified(ctx, out, when, seconds, vel, timbre, curve);
+    } else if (curve && curve.length) {
       // The volume runs along the note. The release keeps the last value.
       const g = ctx.createGain();
       g.gain.setValueCurveAtTime(root.SW.curve.gains(curve), when, Math.max(.02, seconds));
@@ -557,9 +730,10 @@
     const length = Math.ceil(last - at + tail * RATE);
     const ctx = new OfflineAudioContext(2, length, RATE);
     const input = bus(ctx, ctx.destination, track.timbre);
-    for (const [s, e, p, v, curve] of track.notes) {
-      voice(ctx, input, track.instrument, p, (s - at) / RATE, (e - s) / RATE, v, track.timbre, track.sample, curve);
-    }
+    const amps = track.instrument === "Zerrgitarre" ? band(ctx, input, track.notes, at, track.timbre) : null;
+    track.notes.forEach(([s, e, p, v, curve], i) => {
+      voice(ctx, amps ? amps[i] : input, track.instrument, p, (s - at) / RATE, (e - s) / RATE, v, track.timbre, track.sample, curve);
+    });
     const job = ctx.startRendering().then(buffer => ({ buffer, at }));
     renders.set(key, job);
     if (renders.size > 40) renders.delete(renders.keys().next().value);

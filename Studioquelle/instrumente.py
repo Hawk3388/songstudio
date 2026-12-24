@@ -15,7 +15,7 @@ from pegel import RATE
 
 # The sounds on offer. A track plays one of them.
 LOW_SOUNDS = ("808", "Bass")
-MELODIES = ("E-Piano", "Gitarre", "Pluck", "Fläche", "Bläser")
+MELODIES = ("E-Piano", "Gitarre", "E-Gitarre", "Zerrgitarre", "Pluck", "Fläche", "Bläser")
 DRUMS = ("Kick", "Clap", "Hi-Hat", "Crash")
 SOUNDS = LOW_SOUNDS + MELODIES + DRUMS
 # No longer on offer, but older projects keep playing them unchanged.
@@ -25,6 +25,7 @@ BASSES = LOW_SOUNDS + ("E-Bass", "Pick-Bass", "808 Slide")
 UNPITCHED = DRUMS + ("Riser", "Hi-Hat offen")
 # Older versions cannot open a project with these.
 NEW_SOUNDS = ("808 Slide", "Bläser", "Riser", "Hi-Hat offen") + DRUMS
+ELECTRIC = ("E-Gitarre", "Zerrgitarre")  # new in 0.9.0
 # An imported snippet played at any pitch. The track keeps the audio as a Sample.
 CUSTOM = "Eigener Klang"
 INSTRUMENTS = SOUNDS + OLD_SOUNDS + (CUSTOM,)
@@ -294,8 +295,43 @@ def release_frames(sound, sustain):
     if sound in synth.DRUMS:
         return round(RATE*synth.DRUMS[sound]*2**((sustain-40)/40))
     scale = {"Bass":.25, "808":.85, "808 Slide":.6, "E-Bass":.32, "Pick-Bass":.30, "Pluck":.85,
-             "Fläche":2.1, "Bläser":.55, "Riser":.3}.get(sound,1)
+             "Fläche":2.1, "Bläser":.55, "Riser":.3, "E-Gitarre":.8, "Zerrgitarre":.45}.get(sound,1)
     return round(RATE*scale*(.045+1.35*(sustain/100)**2))
+
+
+def amplified(score, voices, frames, brightness):
+    """All strings through one amplifier, with the volume curves and the touch behind it.
+
+    The amplifier evens out what comes in. A curve in front of it would only change
+    the sound, so the volume of the audible strings is taken out and put back afterwards.
+    """
+    hop = 256
+    dry = np.zeros((frames,voices[0].shape[1]),np.float32)
+    level = np.zeros(frames//hop+2)
+    heard, total, touch = level.copy(), level.copy(), level.copy()
+    parts = []
+    for n, samples in zip(score,voices):
+        first = n.start//hop
+        lead = n.start-first*hop
+        power = np.concatenate((np.zeros(lead),np.abs(samples).max(axis=1)))
+        power = np.maximum.reduceat(power,np.arange(0,len(power),hop))+1e-9
+        gains = kurve.envelope(n.curve,n.end-n.start,len(samples)) if n.curve else None
+        curve = 1. if gains is None else np.interp(np.arange(len(power))*hop-lead,np.arange(len(samples)),gains)
+        span = slice(first,first+len(power))
+        total[span] += power
+        heard[span] += power*curve
+        level[span] += power*curve**2  # a silent string does not turn down the others
+        touch[span] += power*(n.velocity/96)**.6
+        parts.append((n.start,samples,gains))
+    sounding = np.maximum(total,1e-12)
+    at = np.arange(frames)/hop
+    volume = np.interp(at,np.arange(len(level)),np.where(total>0,level/np.maximum(heard,1e-12),1))
+    for start, samples, gains in parts:
+        if gains is not None:
+            samples = samples*(gains/np.maximum(volume[start:start+len(samples)],1e-4))[:,None]
+        dry[start:start+len(samples)] += samples
+    volume *= np.interp(at,np.arange(len(touch)),np.where(total>0,touch/sounding,1))
+    return synth.amp(dry,brightness)*volume[:,None].astype(np.float32)
 
 
 def synthesize(sound, score, timbre=DEFAULT_TIMBRE):
@@ -305,11 +341,14 @@ def synthesize(sound, score, timbre=DEFAULT_TIMBRE):
         raise ValueError("Bitte die zusammenhängende Notenfolge in kürzere Abschnitte teilen.")
     release = release_frames(sound,sustain)
     voices = [tone(sound,n.pitch,n.end-n.start+release,n.velocity,brightness,release) for n in score]
-    voices = [v*kurve.envelope(n.curve,n.end-n.start,len(v))[:,None] if n.curve else v
-              for n,v in zip(score,voices)]
-    dry = np.zeros((length+release,voices[0].shape[1]), np.float32)
-    for n, samples in zip(score,voices):
-        dry[n.start:n.end+release] += samples
+    if sound == "Zerrgitarre":
+        dry = amplified(score,voices,length+release,brightness)
+    else:
+        voices = [v*kurve.envelope(n.curve,n.end-n.start,len(v))[:,None] if n.curve else v
+                  for n,v in zip(score,voices)]
+        dry = np.zeros((length+release,voices[0].shape[1]), np.float32)
+        for n, samples in zip(score,voices):
+            dry[n.start:n.end+release] += samples
     if not room:
         return dry
     impulse = room_impulse(sound not in BASSES)

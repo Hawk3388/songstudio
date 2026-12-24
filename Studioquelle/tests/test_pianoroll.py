@@ -18,7 +18,7 @@ from arrangement import LEFT
 from autoexport import export_mix
 from autoexport import timeline
 import instrumente
-from instrumente import BASSES, DRUMS, NEW_SOUNDS, Note, OLD_SOUNDS, SOUNDS, retime
+from instrumente import BASSES, DRUMS, ELECTRIC, NEW_SOUNDS, Note, OLD_SOUNDS, SOUNDS, retime
 from klangabgleich import loudness
 import kurve
 import sampler
@@ -143,7 +143,7 @@ class InstrumentTests(unittest.TestCase):
     def test_removed_sounds_still_play_and_new_ones_need_a_newer_version(self):
         self.assertFalse(set(OLD_SOUNDS)&set(SOUNDS))
         with tempfile.TemporaryDirectory() as folder:
-            for sound in set(OLD_SOUNDS+NEW_SOUNDS):
+            for sound in set(OLD_SOUNDS+NEW_SOUNDS+ELECTRIC):
                 path = Path(folder)/"Klang.songstudio"
                 lane = Track.instrument_track("Spur",sound).with_notes([Note(0,RATE//2,48)])
                 save_project(path,[lane])
@@ -151,10 +151,47 @@ class InstrumentTests(unittest.TestCase):
                     version = json.loads(archive.read("projekt.json"))["version"]
                 if sound in ("Riser","808 Slide","Hi-Hat offen"):
                     self.assertNotIn(sound,SOUNDS)
-                self.assertEqual(version,10 if sound in NEW_SOUNDS else 7)
+                self.assertEqual(version,12 if sound in ELECTRIC else 10 if sound in NEW_SOUNDS else 7)
                 loaded, = load_project(path)
                 self.assertEqual(loaded.instrument,sound)
                 self.assertGreater(abs(loaded.asset.samples).max(),.01)
+
+    def test_driven_guitar_shares_one_amplifier_and_keeps_curves_and_touch(self):
+        def play(*notes, timbre=(55,40,0)):
+            return instrumente.synthesize("Zerrgitarre",notes,timbre)
+        def loud(samples, a, b):
+            return 20*np.log10(np.std(samples[round(a*RATE):round(b*RATE)]))
+        fifth = [Note(0,2*RATE,p) for p in (40,47)]
+        chord = play(*fifth)
+        # Two strings in one amplifier make new tones, here the octave below the root.
+        def below(samples):
+            part = samples[RATE//4:RATE+RATE//4].mean(axis=1)*np.hanning(RATE)
+            return np.abs(np.fft.rfft(part))[38:45].max()
+        self.assertGreater(below(chord),5*below(sum(play(n) for n in fifth)))
+        self.assertLess(np.abs(chord).max(),.9)
+        # The distortion evens out the input, but not the curve and the touch.
+        rise = kurve.PRESETS["Lauter"]
+        gains = 20*np.log10(kurve.envelope(rise,2*RATE,2*RATE))
+        louder = play(*(replace(n,curve=rise) for n in fifth))
+        for at in (.4,1.,1.7):
+            change = loud(louder,at,at+.1)-loud(chord,at,at+.1)
+            self.assertAlmostEqual(change,gains[round((at+.05)*RATE)],delta=.7)
+        self.assertGreater(loud(play(Note(0,RATE,40,120)),0,1),loud(play(Note(0,RATE,40,50)),0,1)+4)
+        # A string that is turned down fades from the chord and leaves the others alone.
+        silent = play(fifth[0],replace(fifth[1],curve=((0,0),(100,0))))
+        self.assertAlmostEqual(loud(silent,.3,1.5),loud(play(fifth[0]),.3,1.5),delta=.5)
+        # Both guitars are stereo, start and end in silence and add no disharmonic noise.
+        for sound in ELECTRIC:
+            for pitch in (28,40,64,88):
+                data = instrumente.synthesize(sound,(Note(0,2*RATE,pitch),),(55,40,0))
+                self.assertGreater(np.std(data[:,0]-data[:,1]),.002)
+                self.assertLess(np.abs(data[[0,-1]]).max(),1e-3)
+                part = data[RATE//2:RATE+RATE//2].mean(axis=1)*np.blackman(RATE)
+                power = np.abs(np.fft.rfft(part))**2
+                hz = 440*2**((pitch-69)/12)
+                at = np.arange(len(power))
+                foreign = (np.abs(at-np.rint(at/hz)*hz) > min(12,hz*.4))&(at > 30)
+                self.assertLess(power[foreign].sum()/power.sum(),1e-4)
 
     def test_curve_runs_over_every_note_and_keeps_its_last_value(self):
         rise = kurve.PRESETS["Lauter"]
@@ -242,7 +279,9 @@ class InstrumentTests(unittest.TestCase):
             self.assertEqual(data[0],0)
             self.assertEqual(data[-1],0)
             if sound in PITCHED:
-                self.assertAlmostEqual(np.argmax(np.abs(np.fft.rfft(data))),440,delta=2)
+                # Through a pickup the octave can be louder than the root.
+                loudest = np.argmax(np.abs(np.fft.rfft(data)))
+                self.assertAlmostEqual(loudest/2 if sound in ELECTRIC and loudest > 600 else loudest,440,delta=2)
         with self.assertRaises(ValueError):
             Note(0,0,45)
         with self.assertRaises(ValueError):
