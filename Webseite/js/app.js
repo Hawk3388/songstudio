@@ -3,7 +3,7 @@
 (function (root) {
   const SW = root.SW, M = SW.model, F = SW.files, U = SW.ui, B = SW.boardConst;
   const RATE = M.RATE;
-  const VERSION = "0.8.1";
+  const VERSION = "0.8.2";
   const $ = id => document.getElementById(id);
   const AUDIO_TYPES = "audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff,.webm";
   const ROLE_FILES = { Beat: "Instrumental", Gesang: "Gesang", Keyboard: "Keyboard", Melodievorlage: "Melodievorlage" };
