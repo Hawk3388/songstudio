@@ -10,7 +10,7 @@ from scipy import signal
 import kurve
 import sampler
 import synth
-from pegel import RATE
+from pegel import RATE, resample
 
 
 # The sounds on offer. A track plays one of them.
@@ -198,7 +198,7 @@ def _pitched(sample, pitch):
     if abs(speed-1) < 1e-4:
         return sample.samples
     step = Fraction(1/speed).limit_denominator(1200)
-    out = signal.resample_poly(sample.samples, step.numerator, step.denominator, axis=0)
+    out = resample(sample.samples, step.numerator, step.denominator)
     out = np.ascontiguousarray(out, dtype=np.float32)
     out.flags.writeable = False
     return out
@@ -216,10 +216,13 @@ def _sampled(sample, pitch, frames, brightness):
     return body, .001
 
 
+TOO_LONG = "Ein einzelner Ton darf höchstens zwei Minuten dauern."
+
+
 def tone(sound, pitch, frames, velocity=96, brightness=55, release=0):
     """Render a single dry voice as (frames, channels), including its release."""
     if frames-release > RATE*120:
-        raise ValueError("Ein einzelner Ton darf höchstens zwei Minuten dauern.")
+        raise ValueError(TOO_LONG)
     render = _short_tone if frames <= RATE*5 else _voice
     return render(sound, pitch, frames, velocity, brightness, release)
 
@@ -265,11 +268,18 @@ def _voice(sound, pitch, frames, velocity, brightness, release):
 _short_tone = lru_cache(maxsize=64)(_voice)
 
 
+def room_seconds(large):
+    return 1.5 if large else .34
+
+
+ROOM_DELAY = round(.014*RATE)
+
+
 @lru_cache(maxsize=2)
 def room_impulse(large):
     """Stereo reflections without dry signal or low end. Treble dies away first."""
     rng = np.random.default_rng(647)
-    seconds, early = (1.5,.55) if large else (.34,.8)
+    seconds, early = room_seconds(large), .55 if large else .8
     t = np.arange(round(seconds*RATE))/RATE
     ir = np.zeros((len(t),2),np.float32)
     for channel in range(2):
@@ -334,6 +344,22 @@ def amplified(score, voices, frames, brightness):
     return synth.amp(dry,brightness)*volume[:,None].astype(np.float32)
 
 
+def shape(sound, score, timbre=DEFAULT_TIMBRE):
+    """(frames, channels) of what synthesize() returns, known without rendering a tone.
+
+    Raises for the notes that synthesize() cannot play.
+    """
+    _, sustain, room = timbre
+    if max(n.end-n.start for n in score) > RATE*120:
+        raise ValueError(TOO_LONG)
+    frames = max(n.end for n in score)+release_frames(sound,sustain)
+    if room:
+        return frames+ROOM_DELAY+round(room_seconds(sound not in BASSES)*RATE)-1, 2
+    if isinstance(sound,Sample):
+        return frames, sound.samples.shape[1]
+    return frames, 2 if sound in synth.STEREO else 1
+
+
 def synthesize(sound, score, timbre=DEFAULT_TIMBRE):
     brightness, sustain, room = timbre
     length = max(n.end for n in score)
@@ -352,7 +378,7 @@ def synthesize(sound, score, timbre=DEFAULT_TIMBRE):
     if not room:
         return dry
     impulse = room_impulse(sound not in BASSES)
-    delay = round(.014*RATE)
+    delay = ROOM_DELAY
     stereo = np.zeros((len(dry)+delay+len(impulse)-1,2),np.float32)
     stereo[:len(dry)] = dry
     mono = dry.mean(axis=1)

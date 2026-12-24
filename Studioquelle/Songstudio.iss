@@ -45,6 +45,10 @@ Type: files; Name: "{app}\Spurwerk.exe"
 Type: files; Name: "{userprograms}\Spurwerk.lnk"
 Type: files; Name: "{userdesktop}\Spurwerk.lnk"
 
+[UninstallDelete]
+; Finished note sounds, see klangspeicher.py. Projects are never in there.
+Type: filesandordirs; Name: "{localappdata}\Songstudio\Klangspeicher"
+
 [Files]
 Source: "{#Dist}\Songstudio.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\Schnellstart.txt"; DestDir: "{app}"; Flags: ignoreversion

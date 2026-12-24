@@ -1,9 +1,27 @@
 """Non-destructive vocal gain relative to the simultaneous backing."""
+from functools import lru_cache
+
 import numpy as np
+from scipy import signal
 
 
 RATE = 44100
 BLOCK = RATE // 20
+
+
+@lru_cache(maxsize=128)
+def _lowpass(rate):
+    return signal.firwin(20*rate+1, 1/rate, window=("kaiser",5.0)).astype(np.float32)
+
+
+def resample(audio, up, down):
+    """Like scipy's resample_poly for float32, but its filter is only designed once.
+
+    A note track asks for the same few ratios again and again.
+    """
+    if up == down:
+        return audio
+    return signal.resample_poly(audio, up, down, axis=0, window=_lowpass(max(up,down)))
 
 
 def levels(audio, block=BLOCK):

@@ -1,13 +1,16 @@
 """Audio, nichtdestruktive Spuren und selbstenthaltende Songstudio-Projekte."""
 from dataclasses import dataclass, field, fields, replace
 from functools import cached_property, lru_cache
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
-import shutil
 from pathlib import Path
+import struct
 import tempfile
+from threading import Lock
 import time
+from weakref import WeakValueDictionary
 from zipfile import ZipFile
 
 import numpy as np
@@ -20,6 +23,7 @@ import melodie
 import effekte
 import pegel
 import instrumente
+import klangspeicher
 import kurve
 from vorhoeren import normalize
 
@@ -54,10 +58,65 @@ class Asset:
         self.samples.flags.writeable = False
         self.peaks = np.maximum.reduceat(np.abs(self.samples), np.arange(0,len(self.samples),512), axis=0)
 
+    @property
+    def frames(self):
+        return len(self.samples)
+
+    @property
+    def channels(self):
+        return self.samples.shape[1]
+
+
+class NoteAsset:
+    """The sound of a note clip. It is rendered when somebody first listens to it.
+
+    Length and channels are known right away, so a project opens and an edit shows
+    before any tone is calculated.
+    """
+    def __init__(self, sound, score, timbre):
+        self.sound, self.score, self.timbre = sound, score, timbre
+        self.chords = list(instrumente.chords(score))
+        shapes = [(at, *instrumente.shape(sound, chord, timbre)) for at, chord in self.chords]
+        self.frames = max(at+frames for at, frames, _ in shapes)
+        self.channels = max(channels for *_, channels in shapes)
+        self.rendered = None
+        self.lock = Lock()
+
+    def parts(self):
+        return [(self.sound, chord, self.timbre) for _, chord in self.chords]
+
+    def join(self, sounds):
+        """Sum the finished chords with their release tails."""
+        if len(self.chords) == 1 and not self.chords[0][0]:
+            out = sounds[0]
+        else:
+            out = np.zeros((self.frames, self.channels), dtype=np.float32)
+            for (at, _), samples in zip(self.chords, sounds):
+                out[at:at+len(samples)] += samples
+        self.finish(out)
+
+    def finish(self, samples):
+        out = Asset(samples, self.score)
+        with self.lock:
+            # Two threads may have rendered the same clip. All listeners get the first one.
+            if self.rendered is None:
+                self.rendered = out
+
+    @property
+    def samples(self):
+        if self.rendered is None:
+            render_notes([self])
+        return self.rendered.samples
+
+    @property
+    def peaks(self):
+        self.samples
+        return self.rendered.peaks
+
 
 @lru_cache(maxsize=72)
-def short_note_asset(sound, score, timbre):
-    return Asset(instrumente.synthesize(sound, score, timbre), score)
+def short_chord(sound, score, timbre):
+    return instrumente.synthesize(sound, score, timbre)
 
 
 @lru_cache(maxsize=32)
@@ -65,21 +124,72 @@ def long_chord(sound, score, timbre):
     return instrumente.synthesize(sound, score, timbre)
 
 
+def render_chord(part):
+    return (short_chord if max(n.end for n in part[1]) <= 2*RATE else long_chord)(*part)
+
+
+# More threads would only wait for each other and slow the window down.
+RENDERERS = max(1, min(4, (os.cpu_count() or 2)-1))
+
+
+def render_notes(assets, stale=lambda: False):
+    """Render the note clips that nobody has heard yet, several chords at a time.
+
+    Stops when stale() says so. The clips finished until then stay finished.
+    """
+    waiting = [a for a in dict.fromkeys(assets) if isinstance(a, NoteAsset) and a.rendered is None]
+    if not waiting:
+        return
+    pool = ThreadPoolExecutor(max_workers=RENDERERS)
+    try:
+        if klangspeicher.folder:
+            stored = [pool.submit(klangspeicher.load, a.sound, a.score, a.timbre, (a.frames, a.channels))
+                      for a in waiting]
+            for a, job in zip(waiting, stored):
+                samples = job.result()
+                if samples is not None:
+                    a.finish(samples)
+            waiting = [a for a in waiting if a.rendered is None]
+        # A repeated chord sounds the same in every clip.
+        sounds = {part: pool.submit(render_chord, part)
+                  for part in dict.fromkeys(p for a in waiting for p in a.parts())}
+        for a in waiting:
+            ready = []
+            for part in a.parts():
+                if stale():
+                    return
+                ready.append(sounds[part].result())
+            a.join(ready)
+    finally:
+        pool.shutdown(cancel_futures=True)
+
+
+def render_tracks(tracks, stale=lambda: False):
+    """Everything the mix of these tracks needs."""
+    render_notes((c.asset for t in tracks if t.instrument and not t.mute for c in t.clips), stale)
+
+
+def store_tracks(tracks, stale=lambda: False):
+    """Keep the finished note clips of a project for the next time it is opened."""
+    for asset in dict.fromkeys(c.asset for t in tracks if t.instrument for c in t.clips):
+        if stale():
+            return
+        if asset.rendered is not None:
+            klangspeicher.store(asset.sound, asset.score, asset.timbre, asset.samples)
+    klangspeicher.tidy()
+
+
+living_clips = WeakValueDictionary()
+
+
 @lru_cache(maxsize=48)
 def note_clip_asset(sound, score, timbre):
-    """One clip of a note track: its chords rendered once and summed, with release tails."""
-    parts = []
-    for offset, chord in instrumente.chords(score):
-        if max(n.end for n in chord) <= 2*RATE:
-            parts.append((offset, short_note_asset(sound, chord, timbre).samples))
-        else:
-            parts.append((offset, long_chord(sound, chord, timbre)))
-    if len(parts) == 1 and not parts[0][0]:
-        return Asset(parts[0][1], score)
-    out = np.zeros((max(o+len(s) for o, s in parts), max(s.shape[1] for _, s in parts)), dtype=np.float32)
-    for offset, samples in parts:
-        out[offset:offset+len(samples)] += samples
-    return Asset(out, score)
+    """One clip of a note track. The same notes share one sound as long as it is in use."""
+    key = sound, score, timbre
+    asset = living_clips.get(key)
+    if asset is None:
+        asset = living_clips[key] = NoteAsset(sound, score, timbre)
+    return asset
 
 
 @dataclass(frozen=True)
@@ -149,9 +259,9 @@ class Track:
             raise ValueError("Für einen eigenen Klang bitte zuerst eine Audiodatei laden.")
         if self.channels not in (0,1,2):
             raise ValueError("Eine Audiospur benötigt einen oder zwei Kanäle.")
-        channels = max(self.channels,self.asset.samples.shape[1])
+        channels = max(self.channels,self.asset.channels)
         for clip in self.extra_clips:
-            channels = max(channels,clip.asset.samples.shape[1])
+            channels = max(channels,clip.asset.channels)
         object.__setattr__(self,"channels",channels)
 
     @classmethod
@@ -214,13 +324,13 @@ class Track:
         if not self.clips:
             return 0
         if self.instrument:
-            return max(c.offset+len(c.asset.samples) for c in self.clips)
+            return max(c.offset+c.asset.frames for c in self.clips)
         return self.clips[-1].end
 
     def takes(self):
         # A key release may overlap the following note without changing edit points.
         if self.instrument:
-            return [replace(c,stop=len(c.asset.samples)) for c in self.clips]
+            return [replace(c,stop=c.asset.frames) for c in self.clips]
         # A split without a gap must not change gain or restart the effects.
         # The volume curves of the clips are applied afterwards, see shaped().
         runs = []
@@ -406,6 +516,9 @@ class Mixer:
         self.previous = {}
 
     def render(self, tracks, stale=lambda: False, music=None):
+        render_tracks(tracks, stale)
+        if stale():
+            return None
         owners = {}
         parts = []
         for lane in tracks:
@@ -523,6 +636,19 @@ def atomic_file(path, write):
             pass
 
 
+def write_wav(dest, samples):
+    """32-bit float WAV straight from memory, without a second copy on the disk."""
+    channels, size = samples.shape[1], samples.nbytes
+    if size > 2**32-100:
+        raise ValueError("Eine Aufnahme ist zu lang für eine WAV-Datei.")
+    dest.write(b"RIFF" + struct.pack("<I", 50+size) + b"WAVE"
+               + b"fmt " + struct.pack("<IHHIIHHH", 18, 3, channels, RATE, RATE*channels*4, channels*4, 32, 0)
+               + b"fact" + struct.pack("<II", 4, len(samples)) + b"data" + struct.pack("<I", size))
+    data = memoryview(np.ascontiguousarray(samples, dtype="<f4")).cast("B")
+    for start in range(0, size, 2**22):
+        dest.write(data[start:start+2**22])
+
+
 def save_project(path, tracks):
     def write(temp):
         with ZipFile(temp, "w", allowZip64=True) as archive:
@@ -560,11 +686,8 @@ def save_project(path, tracks):
                 entries.append(entry)
             stored = [(a.samples, m) for a, m in assets.items()] + [(s.samples, m) for s, m in sounds.items()]
             for samples, member in stored:
-                with tempfile.TemporaryFile() as raw:
-                    sf.write(raw, samples, RATE, format="WAV", subtype="FLOAT")
-                    raw.seek(0)
-                    with archive.open(member, "w", force_zip64=True) as dest:
-                        shutil.copyfileobj(raw, dest, length=1024*1024)
+                with archive.open(member, "w", force_zip64=True) as dest:
+                    write_wav(dest, samples)
             # The horns, drums and slides are unknown to 0.6.1 and older.
             new = any(t.instrument in instrumente.NEW_SOUNDS for t in tracks)
             # Volume curves are unknown to 0.7.0 and older.
@@ -615,7 +738,7 @@ def load_project(path):
                 clip = Clip(assets[name], part["start"], part["stop"], part["offset"], str(part.get("name","")),
                             kurve.checked(part.get("curve", [])))
                 if (not all(type(v) is int for v in (clip.start, clip.stop, clip.offset))
-                        or not 0 <= clip.start < clip.stop <= len(clip.asset.samples)
+                        or not 0 <= clip.start < clip.stop <= clip.asset.frames
                         or clip.offset < (clips[-1].end if clips else 0)):
                     raise ValueError("Ungültige Clipposition im Projekt.")
                 clips.append(clip)

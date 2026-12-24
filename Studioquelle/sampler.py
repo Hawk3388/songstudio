@@ -10,7 +10,7 @@ import numpy as np
 from scipy import signal
 import soundfile as sf
 
-from pegel import RATE
+from pegel import RATE, resample
 
 MEDIA = Path(__file__).with_name("medien")
 MODELS = {"E-Piano": "CP80", "Wurli": "EP200", "Gitarre": "Nylon",
@@ -93,6 +93,6 @@ def sample(model, pitch, velocity, frames):
         # Filter before decimation. Include the FIR margin beyond the release.
         frac = Fraction(ratio).limit_denominator(1200)
         stop = int(frames/ratio)+48
-        raw = signal.resample_poly(raw[:stop],frac.numerator,frac.denominator)
+        raw = resample(raw[:stop],frac.numerator,frac.denominator)
     data = sustain(raw,frames,440*2**((pitch-69)/12))
     return data * (.65 * 10**(db/20))

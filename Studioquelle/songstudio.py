@@ -11,12 +11,13 @@ from tkinter import filedialog, ttk
 import numpy as np
 import sounddevice as sd
 
-from mischpult import Asset, Clip, KEYS, Mixer, RATE, ROLES, Track, chroma, from_file, load_project, read_sample, save_project
+from mischpult import Asset, Clip, KEYS, Mixer, RATE, ROLES, Track, chroma, from_file, load_project, read_sample, render_tracks, save_project, store_tracks
 from autoexport import audition, export_blend, export_master
 from einstellungen import Settings, export_types, saved_devices
 import updates
 from transport import Transport, devices
 import vorhoeren
+import klangspeicher
 import pegel
 from audacity_import import load_audacity
 
@@ -61,6 +62,8 @@ class Studio(Arrangement):
         self.cursor = 0
         self.mixer, self.transport = Mixer(), Transport()
         self.executor = ThreadPoolExecutor(max_workers=1)
+        # Saving and opening must not queue up behind the mix or Auto-Tune.
+        self.files = ThreadPoolExecutor(max_workers=1)
         self.results = queue.Queue()
         self.rev = 0
         self.rendering = False
@@ -457,14 +460,14 @@ class Studio(Arrangement):
         self.info("Vorgang angehalten.")
         message(self.root, "Das hat nicht geklappt", str(exc))
 
-    def work(self, job, done, failed=None):
+    def work(self, job, done, failed=None, executor=None):
         def run():
             try:
                 result = job()
                 self.results.put((done, result))
             except Exception as exc:
                 self.results.put((failed or self.error, exc))
-        self.executor.submit(run)
+        (executor or self.executor).submit(run)
 
     def task(self, text, job, done):
         self.busy = True
@@ -475,7 +478,7 @@ class Studio(Arrangement):
         def fail(exc):
             self.busy = False
             self.error(exc)
-        self.work(job, finish, fail)
+        self.work(job, finish, fail, self.files)
 
     def editable(self):
         if self.transport.mode == "record":
@@ -571,6 +574,9 @@ class Studio(Arrangement):
         def calculate():
             if stale():
                 return None
+            render_tracks(tracks, stale)
+            if stale():
+                return None
             raw, guides, has_voices, music = vorhoeren.prepare(tracks)
             if has_voices:
                 self.results.put((early, (raw, music)))
@@ -606,6 +612,7 @@ class Studio(Arrangement):
                 self.info(self.play_hint())
             self.key_hint()
             self.start_pending()
+            self.keep_sounds()
 
         def failed(exc):
             self.rendering = False
@@ -616,6 +623,12 @@ class Studio(Arrangement):
                 self.compare.right.config(text="Fehler")
                 self.error(exc)
         self.work(calculate, finished, failed)
+
+    def keep_sounds(self):
+        """The next time this project is opened, its notes need not be rendered again."""
+        tracks = self.tracks
+        if klangspeicher.folder and self.path and tracks is self.saved and self.mix_rev == self.rev:
+            self.files.submit(store_tracks, tracks, lambda: self.busy or self.closed or self.tracks is not tracks)
 
     def playback_buffers(self):
         self.transport.smooth_loop = any(t.instrument for t in self.tracks)
@@ -723,6 +736,7 @@ class Studio(Arrangement):
             self.last_folder = str(Path(path).parent)
             self.refresh()
             self.info("Projekt gespeichert · " + Path(path).name)
+            self.keep_sounds()
             if after:
                 after()
         self.task("Originalspuren und Einstellungen werden gespeichert …", lambda: save_project(path, tracks), done)
@@ -1646,12 +1660,14 @@ class Studio(Arrangement):
             if self.roll:
                 self.roll.silence()
             self.executor.shutdown(wait=False,cancel_futures=True)
+            self.files.shutdown(wait=False,cancel_futures=True)
             self.root.destroy()
         self.choose_dirty(finish)
 
 
 def main():
     updates.remove_installed_setup()
+    klangspeicher.enable(updates.APP_DATA/"Klangspeicher")
     root=tk.Tk()
     app=Studio(root)
     if len(sys.argv)>1:

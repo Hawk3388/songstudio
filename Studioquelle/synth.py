@@ -7,13 +7,15 @@ cannot alias, click or become unstable.
 import numpy as np
 from scipy import signal
 
-from pegel import RATE
+from pegel import RATE, resample
 
-BLOCK = 2**16
+BLOCK = 2**15  # fits the processor cache, yet several threads do not hold each other up
 STEPS = 48
 # Drums ring out in full however short the tile is. Seconds at the default decay.
 DRUMS = {"Kick":.42, "Clap":.45, "Hi-Hat":.12, "Hi-Hat offen":.5, "Crash":2.6}
 SOUNDS = ("Bass","808","808 Slide","Pluck","Fläche","Bläser","Riser","E-Gitarre","Zerrgitarre")+tuple(DRUMS)
+
+STEREO = ("Pluck","Fläche","Bläser","Riser","E-Gitarre","Zerrgitarre","Clap","Crash")
 
 
 def frequency(pitch):
@@ -34,6 +36,30 @@ def tables(hz, cutoffs, shape, resonance, poles):
     return np.concatenate((waves,waves[:,:1]),axis=1)
 
 
+def packed(waves):
+    """Four numbers for every table position, so that one memory access fetches them all.
+
+    They are the wave, its step to the next sample, and how far both differ in the next table.
+    """
+    near = waves[:,:-1]
+    cells = np.empty((len(waves)-1,near.shape[1],4),np.float32)
+    cells[...,0] = near[:-1]
+    cells[...,1] = np.diff(waves,axis=1)[:-1]
+    cells[...,2:] = np.diff(np.stack((near,np.diff(waves,axis=1)),2),axis=0)
+    return cells.view(np.complex128).ravel()
+
+
+def look_up(cells, size, at, lower, fade):
+    """Read the packed tables at a position in cycles, blended between two neighbours."""
+    at = at*size
+    index = at.astype(np.int64)
+    between = (at-index).astype(np.float32)
+    index &= size-1
+    index += lower
+    cell = cells.take(index).view(np.float32).reshape(-1,4)
+    return cell[:,0]+cell[:,1]*between+(cell[:,2]+cell[:,3]*between)*fade
+
+
 def oscillators(hz, cutoff, shape, voices, resonance=.9, poles=4, cycles=None):
     """Sum detuned voices into stereo. Each voice is (cents, phase, pan, gain).
 
@@ -42,32 +68,25 @@ def oscillators(hz, cutoff, shape, voices, resonance=.9, poles=4, cycles=None):
     low, high = float(cutoff.min()), float(cutoff.max())*1.001
     waves = tables(hz,np.geomspace(low,high,STEPS),shape,resonance,poles)
     size = waves.shape[1]-1
-    waves = waves.ravel()
+    cells = packed(waves)
     out = np.zeros((len(cutoff),2),np.float32)
+    # Constant power panning keeps the width even when summed to mono.
+    voices = [(2**(cents/1200),phase,np.float32(gain*np.cos((pan+1)*np.pi/4)),
+               np.float32(gain*np.sin((pan+1)*np.pi/4))) for cents, phase, pan, gain in voices]
     for start in range(0,len(cutoff),BLOCK):
         part = cutoff[start:start+BLOCK]
         row = np.log(part/low)*((STEPS-1)/np.log(high/low))
         lower = np.minimum(row.astype(np.int64),STEPS-2)
         fade = (row-lower).astype(np.float32)
-        lower *= size+1
-        time = np.arange(start,start+len(part))
-        for cents, phase, pan, gain in voices:
-            if cycles is None:
-                turns = time*(hz*2**(cents/1200)/RATE)
-            else:
-                turns = cycles[start:start+len(part)]*2**(cents/1200)
-            at = (phase+turns)%1*size
-            index = at.astype(np.int64)
-            between = (at-index).astype(np.float32)
-            index += lower
-            near = waves[index]*(1-between)+waves[index+1]*between
-            index += size+1
-            far = waves[index]*(1-between)+waves[index+1]*between
-            voice = (near+(far-near)*fade)*gain
-            # Constant power panning keeps the width even when summed to mono.
-            angle = (pan+1)*np.pi/4
-            out[start:start+len(part),0] += voice*np.cos(angle)
-            out[start:start+len(part),1] += voice*np.sin(angle)
+        lower *= size
+        turns = np.arange(start,start+len(part))*(hz/RATE) if cycles is None else cycles[start:start+len(part)]
+        left = right = np.float32(0)
+        for detune, phase, l, r in voices:
+            voice = look_up(cells,size,phase+turns*detune,lower,fade)
+            left = left+voice*l
+            right = right+voice*r
+        out[start:start+len(part),0] = left
+        out[start:start+len(part),1] = right
     return out
 
 
@@ -197,21 +216,18 @@ def string(hz, t, tone, pickup, places, takes):
     spectrum = np.zeros((len(times),size//2+1),complex)
     spectrum[:,1:len(k)+1] = -.5j*size*start*np.exp(-times[:,None]*rate)
     waves = np.fft.irfft(spectrum,size,axis=1).astype(np.float32)
-    waves = np.concatenate((waves,waves[:,:1]),axis=1).ravel()
-    row = np.interp(t,times,np.arange(len(times)))
-    lower = np.minimum(row.astype(np.int64),len(times)-2)
-    fade = (row-lower).astype(np.float32)
+    cells = packed(np.concatenate((waves,waves[:,:1]),axis=1))
     # A plucked string starts a touch sharp.
     turns = hz*(t-.0002*np.expm1(-t/.05))
     out = np.empty((len(t),len(takes)),np.float32)
-    for channel, (cents, phase) in enumerate(takes):
-        at = (phase+turns*2**(cents/1200))%1*size
-        index = at.astype(np.int64)
-        between = (at-index).astype(np.float32)
-        index += lower*(size+1)
-        near = waves[index]*(1-between)+waves[index+1]*between
-        index += size+1
-        out[:,channel] = near+(waves[index]*(1-between)+waves[index+1]*between-near)*fade
+    for start in range(0,len(t),BLOCK):
+        part = slice(start,start+BLOCK)
+        row = np.interp(t[part],times,np.arange(len(times)))
+        lower = np.minimum(row.astype(np.int64),len(times)-2)
+        fade = (row-lower).astype(np.float32)
+        lower *= size
+        for channel, (cents, phase) in enumerate(takes):
+            out[part,channel] = look_up(cells,size,phase+turns[part]*2**(cents/1200),lower,fade)
     return out*(.72+.28*np.exp(-t/.07))[:,None].astype(np.float32)
 
 
@@ -247,12 +263,12 @@ def peak(freq, db, q):
 
 def amp(strings, brightness):
     """A crunchy tube amplifier with its speaker, for all strings of a chord together."""
-    tight = signal.sosfilt(signal.butter(1,130,"highpass",fs=RATE,output="sos"),strings,axis=0)
+    tight = signal.sosfilt(signal.butter(1,130,"highpass",fs=RATE,output="sos"),strings,axis=0).astype(np.float32)
     # Four times the rate, so that the new overtones do not fold back.
-    x = signal.resample_poly(tight,4,1,axis=0)
+    x = resample(tight,4,1)
     bias = .22
     x = np.tanh(15*x+bias)-np.tanh(bias)
-    x = signal.resample_poly(x,1,4,axis=0)[:len(strings)]
+    x = resample(x,1,4)[:len(strings)]
     top = min(9000,4700*2**((brightness-55)/45))
     for sos in (signal.butter(2,85,"highpass",fs=RATE,output="sos"), peak(420,-3,.8), peak(2500,5,.9),
                 signal.butter(4,top,"lowpass",fs=RATE,output="sos")):

@@ -33,6 +33,7 @@ class ArrangementTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.studio.closed = True
         cls.studio.executor.shutdown(wait=True,cancel_futures=True)
+        cls.studio.files.shutdown(wait=True,cancel_futures=True)
         cls.root.destroy()
         # Collect Tk objects here. A worker thread of the next window must not free them.
         del cls.studio, cls.root
@@ -96,7 +97,7 @@ class ArrangementTests(unittest.TestCase):
                 filters = choose.call_args.kwargs["filetypes"]
                 self.assertIn("*.aup4", filters[0][1].split())
                 self.assertIn("*.aup4", filters[1][1].split())
-            app.executor.submit(lambda: None).result(timeout=10)
+            app.files.submit(lambda: None).result(timeout=10)
             while not app.results.empty():
                 callback, result = app.results.get()
                 callback(result)

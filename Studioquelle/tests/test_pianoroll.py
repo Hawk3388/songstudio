@@ -457,6 +457,7 @@ class RollTests(unittest.TestCase):
         self.app.stop()
         self.app.closed = True
         self.app.executor.shutdown(wait=True,cancel_futures=True)
+        self.app.files.shutdown(wait=True,cancel_futures=True)
         self.root.destroy()
         # Collect Tk objects here. A worker thread of the next window must not free them.
         del self.app, self.roll, self.canvas, self.root
