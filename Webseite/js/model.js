@@ -14,7 +14,7 @@
   const BASSES = LOW_SOUNDS.concat(["E-Bass", "Pick-Bass", "808 Slide"]);
   const EFFECTS = DRUMS.concat(["Hi-Hat offen", "Riser"]);  // the drum group with its older sounds
   const NEW_SOUNDS = ["808 Slide", "Bläser", "Riser", "Hi-Hat offen"].concat(DRUMS);
-  const ELECTRIC = ["E-Gitarre", "Zerrgitarre"];  // new in 0.9.0
+  const ELECTRIC = ["E-Gitarre", "Zerrgitarre"];  // new in 0.8.3
   // An imported snippet played at any pitch, as in Studioquelle/instrumente.py.
   // The track keeps it as sample: {asset, root, cents, name}.
   const CUSTOM = "Eigener Klang";

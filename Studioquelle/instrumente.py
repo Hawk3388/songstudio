@@ -25,7 +25,7 @@ BASSES = LOW_SOUNDS + ("E-Bass", "Pick-Bass", "808 Slide")
 UNPITCHED = DRUMS + ("Riser", "Hi-Hat offen")
 # Older versions cannot open a project with these.
 NEW_SOUNDS = ("808 Slide", "Bläser", "Riser", "Hi-Hat offen") + DRUMS
-ELECTRIC = ("E-Gitarre", "Zerrgitarre")  # new in 0.9.0
+ELECTRIC = ("E-Gitarre", "Zerrgitarre")  # new in 0.8.3
 # An imported snippet played at any pitch. The track keeps the audio as a Sample.
 CUSTOM = "Eigener Klang"
 INSTRUMENTS = SOUNDS + OLD_SOUNDS + (CUSTOM,)
