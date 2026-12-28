@@ -125,6 +125,11 @@
       const curves = new Set(t.notes.map(n => JSON.stringify(n[4] || [])));
       this.curve = curves.size === 1 ? JSON.parse(Array.from(curves)[0]) : [];
       this.selection.clear();
+      if (t.notes.length) {
+        // Fine enough for the shortest note, so that every note lies on the grid.
+        this.grid.value = M.finestGrid(t.notes, this.beat());
+        this.division = GRIDS[this.grid.value];
+      }
       this.showSound(t.instrument);
       this.tempo.value = t.bpm;
       this.title.textContent = t.name;

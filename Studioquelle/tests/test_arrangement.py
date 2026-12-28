@@ -1,4 +1,5 @@
 """Mausgesten und Transport über die Studio-Oberfläche, mit simuliertem Audiogerät."""
+from dataclasses import replace
 import gc
 import sys
 import tempfile
@@ -13,8 +14,9 @@ import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from arrangement import CLIP_INSET, ROW, RULER
-from mischpult import Asset, RATE, Track
+from mischpult import Asset, RATE, Track, load_project, save_project
 from songstudio import Studio
+from transport import Transport
 from test_audacity_import import small_project
 
 
@@ -56,6 +58,91 @@ class ArrangementTests(unittest.TestCase):
     def mouse(self, sequence, x, row=0):
         type(self).event_time += 600
         self.studio.board.event_generate(sequence,x=round(x),y=RULER+row*ROW+45,time=self.event_time)
+
+    def test_a_track_is_never_muted_and_on_solo(self):
+        app = self.studio
+        app.selected = 0
+        state = lambda: (app.tracks[0].mute,app.tracks[0].solo)
+        app.edit(mute=True)
+        self.assertEqual(state(),(True,False))
+        app.edit(solo=True)
+        self.assertEqual(state(),(False,True))
+        app.edit(mute=True)
+        self.assertEqual(state(),(True,False))
+        app.edit(mute=False)
+        self.assertEqual(state(),(False,False))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"alt.songstudio"
+            save_project(path,[replace(app.tracks[0],mute=True,solo=True)])
+            old, = load_project(path)
+            self.assertEqual((old.mute,old.solo),(False,True))
+
+    def test_the_device_pauses_and_continues_without_a_gap(self):
+        ramp = np.repeat(np.arange(1,RATE+1,dtype=np.float32)[:,None],2,axis=1)
+        for loop in (False,True):
+            transport = Transport()
+            with patch("transport.audio_rate",return_value=(RATE,2)), patch("transport.sd.OutputStream"):
+                transport.begin(ramp,1000,None,loop=loop)
+            def block(frames=1024):
+                out = np.empty((frames,2),np.float32)
+                transport.output(out,frames,None,None)
+                return out[:,0]
+            self.assertEqual(block()[0],1001)
+            transport.paused = True
+            fading = block()
+            fade = round(.008*RATE)
+            self.assertTrue((fading[fade:]==0).all())
+            self.assertLess(fading[fade-1],fading[0])
+            place = transport.location()
+            self.assertEqual(place,1000+1024+fade)
+            for _ in range(100):
+                self.assertFalse(block().any())
+            self.assertEqual(transport.location(),place)
+            self.assertEqual(transport.output_peaks,(0,0))
+            transport.paused = False
+            resumed = block()
+            np.testing.assert_allclose(resumed[fade:],np.arange(place+fade,place+1024)+1)
+            np.testing.assert_array_equal(block(),np.arange(place+1024,place+2048)+1)
+            transport.stop()
+            self.assertFalse(transport.paused)
+
+    def test_pause_keeps_the_place_until_stop(self):
+        app = self.studio
+        self.assertTrue(self.root.bind("<p>"))
+        with patch("transport.audio_rate",return_value=(RATE,2)), patch("transport.sd.OutputStream"):
+            app.pause()
+            self.assertEqual(app.transport.mode,"")
+            app.seek(RATE)
+            app.play()
+            self.assertFalse(app.paused)
+            app.transport.position = 3*RATE
+            app.pause()
+            self.assertTrue(app.paused)
+            self.assertIn("0:03.000",app.status["text"])
+            app.tick()
+            self.assertEqual((app.transport.mode,app.transport.location()),("play",3*RATE))
+            # Setting another start point and editing do not lose the place.
+            self.mouse("<Button-1>",app.x_at(2*RATE))
+            self.mouse("<ButtonRelease-1>",app.x_at(2*RATE))
+            self.assertAlmostEqual(app.cursor,2*RATE,delta=RATE//10)
+            app.edit(gain=-6)
+            self.drain()
+            self.assertEqual((app.paused,app.transport.location()),(True,3*RATE))
+            app.play()  # the space bar continues
+            self.assertEqual((app.paused,app.transport.mode,app.transport.location()),(False,"play",3*RATE))
+            app.pause_btn.invoke()
+            self.assertTrue(app.paused)
+            app.pause_btn.invoke()
+            self.assertFalse(app.paused)
+            # The time ruler moves the place while the song stays paused.
+            app.pause()
+            app.seek(4*RATE)
+            self.assertEqual((app.paused,app.transport.location()),(True,4*RATE))
+            app.toggle_loop()
+            self.assertTrue(app.paused)
+            app.toggle_loop()
+            app.play_btn.invoke()  # shows the stop sign
+            self.assertEqual((app.transport.mode,app.paused,app.cursor),("",False,4*RATE))
 
     def test_only_one_track_is_on_solo(self):
         app = self.studio

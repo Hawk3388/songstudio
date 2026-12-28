@@ -184,6 +184,10 @@
       U.setIcon(rec.firstElementChild, recording ? "stop" : "record", "accent");
       U.setIcon($("play-btn").firstElementChild, playing || recording ? "stop" : "play", "dark");
       $("play-btn").setAttribute("aria-label", playing ? "Stoppen" : "Abspielen");
+      const paused = this.paused();
+      $("pause-btn").classList.toggle("on", paused);
+      $("pause-btn").setAttribute("aria-label", paused ? "Fortsetzen" : "Pause");
+      U.setIcon($("pause-btn").firstElementChild, paused ? "play" : "pause", paused ? "dark" : "light");
       $("loop-btn").classList.toggle("on", this.loop);
       $("loop-btn").textContent = this.loop ? "Loop an" : "Loop";
       $("meter-label").textContent = recording ? "EINGANG" : "AUSGANG";
@@ -238,7 +242,7 @@
           this.info("Wiedergabe beendet.");
         } else {
           const pos = this.playhead();
-          if (this.roll.row < 0 && !this.board.drag && pos > this.viewStart + this.board.span() * .98 && pos < this.viewStart + this.board.span() * 1.5) {
+          if (!this.paused() && this.roll.row < 0 && !this.board.drag && pos > this.viewStart + this.board.span() * .98 && pos < this.viewStart + this.board.span() * 1.5) {
             this.viewStart = pos - this.board.span() * .05;
           }
           this.updateTimer();
@@ -533,6 +537,8 @@
       // Only one track is on solo at a time.
       if (flag === "solo" && !t.solo) tracks.forEach((o, i) => { if (o.solo) tracks[i] = Object.assign({}, o, { solo: false }); });
       tracks[row] = Object.assign({}, t, { [flag]: !t[flag] });
+      // Muted and on solo contradict each other. The button pressed last counts.
+      if (!t[flag]) tracks[row][flag === "solo" ? "mute" : "solo"] = false;
       const status = flag === "mute" ? (t.mute ? `„${t.name}“ ist wieder hörbar.` : `„${t.name}“ ist stumm.`) :
         (t.solo ? "Solo aus." : `Nur „${t.name}“ ist zu hören.`);
       this.change(tracks, row, { status, live: true });
@@ -598,7 +604,8 @@
       $("edit-btn").addEventListener("click", e => this.menus.edit.open(e.currentTarget));
       $("add-btn").addEventListener("click", e => { if (this.editable()) this.menus.track.open(e.currentTarget); });
       $("back-btn").addEventListener("click", () => this.home());
-      $("play-btn").addEventListener("click", () => this.play());
+      $("play-btn").addEventListener("click", () => { if (this.paused()) { this.stopPlayback(); this.info("Gestoppt."); } else this.play(); });
+      $("pause-btn").addEventListener("click", () => this.pause());
       $("record-btn").addEventListener("click", () => this.record());
       $("loop-btn").addEventListener("click", () => this.toggleLoop());
       $("undo-btn").addEventListener("click", () => this.undo());
@@ -640,6 +647,7 @@
         if (k === ",") { this.settingsDialog(); return true; }
       }
       if (target && target.tagName === "SELECT" && !ctrl) return false;
+      if (k === "Escape" && this.paused()) { this.stopPlayback(); this.info("Gestoppt."); return true; }
       if (this.roll.row >= 0 && this.editable() && this.roll.key(e)) return true;
       if (k === " ") { this.play(); return true; }
       if (ctrl && e.altKey && k === "k") { this.rangeEdit("gap"); return true; }
@@ -654,6 +662,7 @@
       if (e.altKey) return false;
       if (k === "r") { this.record(); return true; }
       if (k === "l") { this.toggleLoop(); return true; }
+      if (k === "p") { this.pause(); return true; }
       if (k === "Home") { this.home(); return true; }
       if (k === "+" || k === "=") { this.zoom(1.5); return true; }
       if (k === "-") { this.zoom(1 / 1.5); return true; }
@@ -932,6 +941,7 @@
     home() {
       if (this.engine.mode === "record") return;
       const playing = this.engine.mode === "play";
+      if (this.paused()) { this.setCursor(0); this.movePause(); this.viewStart = 0; this.board.draw(); return; }
       this.stopPlayback();
       this.setCursor(0);
       this.viewStart = 0;
@@ -945,8 +955,52 @@
       return end > this.cursor ? [this.cursor, end] : null;
     }
 
+    paused() { return this.engine.mode === "play" && this.engine.paused != null; }
+
+    /** Hold the song where it is, or continue from there. */
+    pause() {
+      if (this.engine.mode === "record") { this.info("Eine Aufnahme lässt sich nicht pausieren · Stopp übernimmt sie."); return; }
+      if (this.playPending || this.engine.mode !== "play") {
+        this.info(this.playPending ? "Die Wiedergabe startet gleich." : "Pause hält einen laufenden Song an · Leertaste startet die Wiedergabe.");
+        return;
+      }
+      if (this.paused()) { this.resume(); return; }
+      this.engine.pause();
+      this.info(`Pause bei ${B.stamp(this.engine.paused)} · Weiter mit P oder Leertaste`);
+      this.updateTransport();
+      this.updateTimer();
+      this.board.draw();
+      this.roll.draw();
+    }
+
+    async resume() {
+      const from = this.engine.paused, end = this.duration(), region = this.playRegion;
+      const loop = !this.loop ? null : region || (this.playFrom < end ? [this.playFrom, end] : [0, end]);
+      const to = loop ? loop[1] : region ? region[1] : end;
+      if (from >= to) { this.stopPlayback(); return; }
+      this.playPending = true;
+      try {
+        if (await this.engine.play({ tracks: this.tracks, assets: this.assets, from, end: to, loop })) this.info("Wiedergabe läuft.");
+      } catch (error) {
+        this.fail(error);
+      }
+      this.playPending = false;
+      this.updateTransport();
+    }
+
+    /** While paused a click into the time ruler moves the place to continue from. */
+    movePause() {
+      this.playRegion = this.region && this.region[1] > this.region[0] ? this.region : null;
+      this.playFrom = this.engine.paused = this.startPoint();
+      this.info(`Pause bei ${B.stamp(this.engine.paused)} · Weiter mit P oder Leertaste`);
+      this.updateTimer();
+      this.board.draw();
+      this.roll.draw();
+    }
+
     async play() {
       if (this.engine.mode === "record") { this.record(); return; }
+      if (this.paused() && !this.playPending) { this.resume(); return; }
       if (this.engine.mode === "play" || this.playPending) {
         this.stopPlayback();
         this.info("Gestoppt.");
@@ -985,6 +1039,7 @@
 
     /** Continue at the start point, for a click into the time ruler. */
     playFromStart() {
+      if (this.paused()) { this.movePause(); return; }
       this.stopPlayback();
       this.play();
     }

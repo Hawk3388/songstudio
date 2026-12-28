@@ -94,6 +94,8 @@ class Transport:
         self.warning = ""
         self.trim_latency = 0
         self.has_timing = False
+        self.paused = False
+        self.silent = False  # the fade to a pause has been played
 
     @property
     def audio(self):
@@ -114,8 +116,10 @@ class Transport:
             self.current_blend = 0.
         self.sources = (device(mix), device(original) if original is not None else None)
 
-    def begin(self, mix, cursor, output_id, input_id=None, channels=1, monitor=True, loop=False, original=None):
+    def begin(self, mix, cursor, output_id, input_id=None, channels=1, monitor=True, loop=False, original=None,
+              paused=False):
         self.stop()
+        self.paused = self.silent = paused and input_id is None
         self.finished.clear()
         recording = input_id is not None
         listen = not recording or (monitor and len(mix) > cursor)
@@ -200,9 +204,22 @@ class Transport:
         self.output_peaks=(peaks[0],peaks[-1])
 
     def output(self, out, frames, times, status):
+        fade = min(frames, round(.008*self.rate))
+        if self.paused:
+            # The stream stays open, so edits and the position work as during playback.
+            out[:] = 0
+            if not self.silent:
+                self.send(out[:fade], fade)
+                out[:fade] *= np.linspace(1, 0, fade, dtype=np.float32)[:,None]
+                self.silent = True
+            self.output_peaks = (0., 0.)
+            return
         if self.position >= len(self.audio) and (self.loop_start is None or self.loop_start >= len(self.audio)):
             raise sd.CallbackStop
         self.send(out, frames)
+        if self.silent:
+            out[:fade] *= np.linspace(0, 1, fade, dtype=np.float32)[:,None]
+            self.silent = False
 
     def capture(self, data, status):
         if status.input_overflow:
@@ -237,6 +254,7 @@ class Transport:
                 self.stream.close()
                 self.stream = None
         self.mode = ""
+        self.paused = self.silent = False
         self.audio = None
         self.preview.clear()
         if recording and self.blocks:

@@ -59,6 +59,22 @@ class Note:
         return replace(self, start=self.start+frames, end=self.end+frames)
 
 
+def finest_grid(notes, beat):
+    """The coarsest grid from 1/8 on that holds every note, down to the shortest one."""
+    if not notes:
+        return "1/8"
+    shortest = min(n.end-n.start for n in notes)/beat
+    def placed(steps):
+        return all(abs(n.start/beat*steps-round(n.start/beat*steps)) < .04 for n in notes)
+    # Notes on the beat alone say nothing about triplets.
+    triplets = abs(shortest*3-1) < .1 or not placed(1)
+    # A note played a little short still belongs to its grid.
+    fits = [(name, placed(steps)) for name, steps in (("1/8",2),("Triolen",3),("1/16",4),("1/32",8))
+            if shortest*steps >= .6 and (steps != 3 or triplets)]
+    # Freely moved clips lie on no grid. Then the length of the shortest note decides.
+    return next((name for name, held in fits if held), next((name for name, _ in fits if name != "Triolen"), "1/32"))
+
+
 def retime(notes, old, new):
     # Round absolute boundaries so a long sequence never accumulates beat drift.
     for note in notes:

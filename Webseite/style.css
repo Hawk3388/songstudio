@@ -96,6 +96,8 @@ body.start #toolbar .song { display: none; }
 }
 .icon-btn:hover:not(:disabled) { background: var(--field); }
 .icon-btn:disabled .ic { opacity: .35; }
+#pause-btn.on { background: var(--accent); }
+#pause-btn.on:hover { background: var(--accent-hover); }
 
 .play {
   width: 42px;

@@ -561,6 +561,80 @@ class RollTests(unittest.TestCase):
             self.assertNotIn(sound,offered)
             self.assertEqual(roll.sound.get(),sound)
 
+    def test_grid_and_background_follow_the_notes(self):
+        app, beat = self.app, RATE//2
+        lane = lambda name,sound,*notes: Track.instrument_track(name,sound).with_notes(notes)
+        app.stop()
+        self.roll.leave()
+        app.change((lane("Lead","Pluck",Note(0,beat,60),Note(beat,beat+beat//4,62)),
+                    lane("Bass","Bass",Note(0,beat,40)),
+                    lane("Kick","Kick",Note(0,beat//4,60)),
+                    replace(lane("Still","Pluck",Note(0,beat,70)),mute=True)),0)
+        app.open_roll(1)
+        self.root.update()
+        self.assertEqual((app.roll.grid_box.get(),app.roll.division),("1/8",2))
+        app.roll.leave()
+        app.open_roll(0)
+        self.root.update()
+        roll = app.roll
+        self.assertEqual((roll.grid_box.get(),roll.division),("1/16",4))
+        shown = lambda: sorted(n.pitch for n,_ in roll.ghosts)
+        self.assertEqual(shown(),[40,60])  # muted tracks only when picked
+        self.assertEqual(len({color for _,color in roll.ghosts}),2)
+
+        def pick(text):
+            roll.ghost_entries()
+            menu = roll.ghost_menu
+            menu.invoke(next(i for i in range(menu.index("end")+1)
+                             if menu.type(i)!="separator" and menu.entrycget(i,"label")==text))
+            self.root.update()
+            menu.dismiss()
+        pick("Bass")
+        self.assertEqual(shown(),[40])
+        pick("Still")
+        self.assertEqual(shown(),[40,70])
+        pick("Bass")
+        self.assertEqual(shown(),[70])
+        pick("Keine")
+        self.assertEqual(shown(),[])
+        # The choice stays for the next track.
+        pick("Kick")
+        roll.leave()
+        app.open_roll(1)
+        self.root.update()
+        self.assertEqual([n.pitch for n,_ in app.roll.ghosts],[60])
+        self.roll = app.roll
+
+    def test_every_grid_holds_its_notes(self):
+        grid = lambda *notes: instrumente.finest_grid([Note(round(a*RATE/2),round((a+b)*RATE/2),60) for a,b in notes],RATE/2)
+        self.assertEqual(instrumente.finest_grid([],RATE/2),"1/8")
+        self.assertEqual(grid((0,1),(1,.5)),"1/8")
+        self.assertEqual(grid((0,1),(1.25,.5)),"1/16")
+        self.assertEqual(grid((0,1),(1,.25)),"1/16")
+        self.assertEqual(grid((0,.125)),"1/32")
+        self.assertEqual(grid((0,1/3),(1/3,1/3)),"Triolen")
+        self.assertEqual(grid((.09,.25),(1.59,1)),"1/16")
+
+    def test_pause_in_the_piano_roll(self):
+        app, roll = self.app, self.roll
+        roll.edit((Note(0,RATE,40),Note(4*RATE,5*RATE,43)))
+        while app.rendering:
+            app.executor.submit(lambda:None).result(timeout=10)
+            app.advance()
+        roll.play_song()
+        app.transport.position = 2*RATE
+        roll.shortcut("<p>")
+        self.assertTrue(app.paused)
+        self.assertIn("Pause bei",roll.hint["text"])
+        with patch("pianoroll.sd.play") as heard:
+            roll.hear(40)  # keys can be tried out meanwhile
+            heard.assert_called_once()
+        roll.shortcut("<space>")
+        self.assertEqual((app.paused,app.transport.location()),(False,2*RATE))
+        roll.pause.invoke()
+        roll.play.invoke()
+        self.assertEqual((app.transport.mode,app.cursor),("",0))
+
     def test_edit_return_reopen(self):
         app, roll = self.app, self.roll
         y = roll.y(36)+10
@@ -588,7 +662,7 @@ class RollTests(unittest.TestCase):
         app.track_menu.invoke("Melodie")
         self.root.update()
         other = app.roll
-        self.assertEqual(other.ghosts,app.tracks[0].notes)
+        self.assertEqual(tuple(n for n,_ in other.ghosts),app.tracks[0].notes)
         other.shortcut("<Control-v>")
         self.assertEqual(other.notes,(Note(0,RATE//2,38,55),))
         other.tempo.delete(0,"end")

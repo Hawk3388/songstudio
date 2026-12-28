@@ -331,6 +331,19 @@
     return tracks.reduce((end, t) => Math.max(end, trackEnd(t)), 0);
   }
 
+  /** The coarsest grid from 1/8 on that holds every note, as in Studioquelle/instrumente.py. */
+  function finestGrid(notes, beat) {
+    if (!notes.length) return "1/8";
+    const shortest = Math.min(...notes.map(n => n[1] - n[0])) / beat;
+    const placed = steps => notes.every(n => Math.abs(n[0] / beat * steps - Math.round(n[0] / beat * steps)) < .04);
+    // Notes on the beat alone say nothing about triplets.
+    const triplets = Math.abs(shortest * 3 - 1) < .1 || !placed(1);
+    // A note played a little short still belongs to its grid.
+    const fits = [["1/8", 2], ["Triolen", 3], ["1/16", 4], ["1/32", 8]].filter(([, steps]) => shortest * steps >= .6 && (steps !== 3 || triplets));
+    // Freely moved clips lie on no grid. Then the length of the shortest note decides.
+    return (fits.find(([, steps]) => placed(steps)) || fits.find(([name]) => name !== "Triolen") || ["1/32"])[0];
+  }
+
   /** Clip edges for snapping, sorted. */
   function edges(tracks) {
     const set = new Set();
@@ -365,7 +378,7 @@
     RATE, ROLES, LOW_SOUNDS, BASSES, MELODIES, DRUMS, EFFECTS, SOUNDS, OLD_SOUNDS, NEW_SOUNDS, ELECTRIC, CUSTOM, SAMPLE_SECONDS, DEFAULT_TIMBRE, LOW, HIGH, uid, noteName, makeTrack, clipEnd,
     assetIds, detectRoot, prepareSample,
     section, noteSection, withCurve, clipCurve, copyRange, splice, split, trim, moveClip, shiftTrack, paste, trackEnd,
-    trackStart, duration, edges, retime, sameContent, audible, withContent, noteBlocks, retimeTrack, barOf,
+    trackStart, duration, edges, finestGrid, retime, sameContent, audible, withContent, noteBlocks, retimeTrack, barOf,
   };
   root.SW = root.SW || {};
   root.SW.model = api;

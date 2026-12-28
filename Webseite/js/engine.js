@@ -174,6 +174,7 @@ registerProcessor("songstudio-recorder", SongstudioRecorder);`;
 
     /** Exchange the tracks of the running playback without a gap: the new mix takes over in place. */
     async swap({ tracks, assets, end, loop }) {
+      if (this.paused != null) return;  // play() uses the new tracks
       const token = this.token, turn = this.turn = (this.turn || 0) + 1;
       const parts = await this.parts(tracks, assets);
       // Stopped, started again or changed once more while notes were rendered.
@@ -248,6 +249,7 @@ registerProcessor("songstudio-recorder", SongstudioRecorder);`;
 
     /** Timeline position the listener hears right now. */
     position() {
+      if (this.paused != null) return this.paused;
       if (!this.mode || !this.segments.length) return null;
       const now = this.ctx.currentTime - this.latency();
       let seg = this.segments[0];
@@ -257,12 +259,33 @@ registerProcessor("songstudio-recorder", SongstudioRecorder);`;
     }
 
     finished() {
-      if (this.mode !== "play" || this.loop || !this.segments.length) return false;
+      if (this.mode !== "play" || this.paused != null || this.loop || !this.segments.length) return false;
       const last = this.segments[this.segments.length - 1];
       return this.ctx.currentTime - this.latency() >= last.when + (last.to - last.from) / RATE;
     }
 
+    /** Fall silent and keep the position. play() from there continues. */
+    pause() {
+      const at = this.position();
+      if (this.mode !== "play" || this.paused != null || at == null) return;
+      this.token += 1;
+      clearInterval(this.timer);
+      const now = this.ctx.currentTime, gains = Array.from(this.gains.values());
+      for (const g of gains) {
+        g.gain.cancelScheduledValues(now);
+        g.gain.setValueAtTime(g.gain.value, now);
+        g.gain.linearRampToValueAtTime(0, now + .008);
+      }
+      for (const src of this.sources) { try { src.stop(now + .01); } catch (e) { /* already stopped */ } }
+      setTimeout(() => gains.forEach(g => g.disconnect()), 400);
+      this.sources = new Set();
+      this.gains = new Map();
+      this.segments = [];
+      this.paused = Math.round(at);
+    }
+
     stop() {
+      this.paused = null;
       this.token += 1;
       clearInterval(this.timer);
       for (const src of this.sources) { try { src.stop(); } catch (e) { /* already stopped */ } }

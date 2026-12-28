@@ -603,7 +603,8 @@ class Arrangement:
             old_span = self.span()
             self.drag = None
             if self.transport.mode == "play" and not self.region:
-                self.info("Startpunkt gesetzt · Die Wiedergabe läuft weiter · Ein Klick oben in die Zeitleiste springt direkt dorthin.")
+                self.info("Startpunkt gesetzt · P oder Leertaste setzt an der pausierten Stelle fort · Stopp springt hierher."
+                          if self.paused else "Startpunkt gesetzt · Die Wiedergabe läuft weiter · Ein Klick oben in die Zeitleiste springt direkt dorthin.")
             if self.span() != old_span:
                 self.draw()
         else:

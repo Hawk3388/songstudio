@@ -717,6 +717,8 @@ def load_project(path):
             else:
                 parts = [dict(file=data.pop("file"), start=data.pop("start",0),
                               stop=data.pop("stop"), offset=data.pop("offset",0))]
+            if data.get("mute") and data.get("solo") and data.get("role") != "Melodievorlage":
+                data["mute"] = False  # up to 0.8.4 both buttons could be on
             score = data.pop("notes", None)
             blocks = data.pop("blocks", None)
             sound = data.pop("sample", None)

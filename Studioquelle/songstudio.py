@@ -79,6 +79,7 @@ class Studio(Arrangement):
         self.key = 0
         self.analysis = {}
         self.pending = None
+        self.ghosts = None  # names of the tracks shown in the piano roll, None for all
         self.loop = False
         self.busy = False
         self.closed = False
@@ -121,7 +122,7 @@ class Studio(Arrangement):
                    # "Key" matters: Tk reads <Control-1> as Ctrl plus the left mouse button.
                    "<Control-Key-1>": lambda: self.zoom(.5), "<Control-Key-3>": lambda: self.zoom(2),
                    "<Control-Key-2>": lambda: self.set_view(self.cursor-5*RATE,10*RATE),
-                   "<l>": self.toggle_loop, "<Control-f>": self.fit_project, "<Control-e>": self.fit_selection, "<r>": self.record}
+                   "<l>": self.toggle_loop, "<p>": self.pause, "<Control-f>": self.fit_project, "<Control-e>": self.fit_selection, "<r>": self.record}
         for _, _, key, action in self.commands:
             if key:
                 actions["<Control-"+key+">"] = action
@@ -209,10 +210,13 @@ class Studio(Arrangement):
         self.edit_menu=Dropdown(self.edit_btn,self.menu_state)
         self.edit_commands(self.edit_menu)
         button(bar,"  Exportieren",self.export_dialog,ACCENT,BG,icon("export","dark")).pack(side="right",padx=(10,0))
-        rule(bar,True).pack(side="left",fill="y",padx=10,pady=5)
+        self.lead_rule=rule(bar,True)
+        self.lead_rule.pack(side="left",fill="y",padx=10,pady=5)
         self.back_btn=self.tool(bar,"back",lambda:self.jump(0),"Zum Anfang   ·   Pos1",BG)
-        self.play_btn=button(bar,"",self.play,ACCENT,BG,icon("play","dark"))
+        self.play_btn=button(bar,"",self.play_or_stop,ACCENT,BG,icon("play","dark"))
         self.play_btn.pack(side="left",padx=4)
+        self.pause_btn=self.tool(bar,"pause",self.pause,"Pause und an derselben Stelle weiter   ·   P",BG)
+        self.pause_style=self.pause_btn.cget("style")
         self.record_btn=button(bar,"  Aufnehmen",self.record,"#482934","#ffb5b4",icon("record","accent"))
         self.record_btn.pack(side="left",padx=(4,3))
         self.loop_button=button(bar,"Loop",self.toggle_loop,BG,LIGHT)
@@ -360,6 +364,12 @@ class Studio(Arrangement):
         self.record_btn.config(text="" if width < 890 else "  Stopp" if recording else "  Aufnehmen",width=0 if width < 890 else 12,
                                image=self.art.icon("stop" if recording else "record","accent"))
         self.add.config(text="  Spur hinzufügen  ▾" if wide else "  Spur  ▾")
+        narrow = width < 890
+        self.timer.config(font=("Cascadia Mono",12 if narrow else 14))
+        if narrow:
+            self.lead_rule.pack_forget()
+        elif not self.lead_rule.winfo_manager():
+            self.lead_rule.pack(side="left",fill="y",padx=10,pady=5,before=self.back_btn)
         if wide and not self.total.winfo_manager():
             self.total.pack(side="left",before=self.divider)
         elif not wide:
@@ -555,6 +565,11 @@ class Studio(Arrangement):
             changes["import_gain"]=0.
         if all(getattr(old, k) == v for k, v in changes.items()):
             return
+        # Muted and on solo contradict each other. The button pressed last counts.
+        if changes.get("solo"):
+            changes["mute"] = False
+        elif changes.get("mute"):
+            changes["solo"] = False
         tracks = list(self.tracks)
         if changes.get("solo"):
             # Only one track is on solo at a time.
@@ -679,6 +694,7 @@ class Studio(Arrangement):
         chroma.cache_clear()
         melodie.clear_cache()
         self.path = path
+        self.ghosts = None
         self.import_name = import_name
         tracks = tuple(tracks)
         self.saved = None if import_name else tracks
@@ -835,21 +851,60 @@ class Studio(Arrangement):
                                    style=self.play_btn.cget("style") if self.loop else self.loop_style)
         if self.transport.mode=="play" and self.loop and self.region and self.region != self.play_range:
             # Marked while playing: the loop runs over the new range.
+            paused = self.paused
             self.stop(reveal=False)
-            self.play()
+            self.play(paused)
         elif self.transport.mode=="play":
             self.transport.loop_start = round(self.transport.record_start*self.transport.rate/RATE) if self.loop else None
             if self.roll or any(t.instrument for t in self.tracks):
                 self.transport.set_audio(*self.playback_buffers())
         self.info("Loop aktiv · Die Auswahl oder der Abschnitt ab dem Startpunkt wiederholt sich." if self.loop else "Loop aus.")
 
+    @property
+    def paused(self):
+        return self.transport.mode == "play" and self.transport.paused
+
+    def show_pause(self, button):
+        """While paused the pause button is lit and continues, next to the stop button."""
+        button.configure(image=self.art.icon("play","dark") if self.paused else self.art.icon("pause"),
+                         style=self.play_btn.cget("style") if self.paused else self.pause_style)
+
+    def pause(self):
+        """Hold the song where it is, or continue from there."""
+        if self.transport.mode == "record":
+            self.info("Eine Aufnahme lässt sich nicht pausieren · Stopp übernimmt sie.")
+            return
+        if self.transport.mode != "play":
+            self.info("Die Wiedergabe startet gleich." if self.pending else
+                      "Pause hält einen laufenden Song an · Leertaste startet die Wiedergabe.")
+            return
+        if self.paused and self.roll:
+            self.roll.silence()
+        self.transport.paused = not self.transport.paused
+        self.show_pause(self.pause_btn)
+        self.info(self.play_hint())
+        self.mark_cursor()
+
+    def play_or_stop(self):
+        """The button. While paused it stops, the button next to it continues."""
+        if self.paused:
+            self.stop()
+        else:
+            self.play()
+
     def play_hint(self):
+        if self.paused:
+            return f"Pause bei {timestamp(self.transport.location())} · Weiter mit P oder Leertaste"
         vocals = any(t.role=="Gesang" and t.clips for t in self.tracks)
         return "Wiedergabe · Original und Auto-Tune unten direkt vergleichen." if vocals else "Wiedergabe läuft."
 
-    def play(self):
+    def play(self, paused=False):
+        """Start, stop, or continue after a pause. paused: be ready at the start point, but silent."""
         if self.transport.mode == "record":
             self.stop()
+            return
+        if self.paused:
+            self.pause()
             return
         if not self.editable():
             return
@@ -876,9 +931,10 @@ class Studio(Arrangement):
             try:
                 self.clear_snap()
                 audio, raw = self.playback_buffers()
-                self.transport.begin(audio, start_frame, self.output_id, loop=self.loop, original=raw)
+                self.transport.begin(audio, start_frame, self.output_id, loop=self.loop, original=raw, paused=paused)
+                self.show_pause(self.pause_btn)
                 self.play_btn.config(image=self.art.icon("stop","dark"))
-                self.info(self.play_hint() if self.mix_rev == self.rev
+                self.info(self.play_hint() if self.mix_rev == self.rev or paused
                           else "Original läuft · Auto-Tune wird vorbereitet …")
             except Exception as exc:
                 self.error(exc)
@@ -887,7 +943,7 @@ class Studio(Arrangement):
     def seek(self, frame):
         if self.transport.mode == "record":
             return
-        was_playing = self.transport.mode == "play"
+        was_playing, paused = self.transport.mode == "play", self.paused
         if was_playing:
             self.stop(reveal=False)
         self.region = None
@@ -895,7 +951,7 @@ class Studio(Arrangement):
         self.range_overlay()
         self.mark_cursor()
         if was_playing:
-            self.play()
+            self.play(paused)
 
     def stop(self, reveal=True):
         self.pending = None
@@ -905,6 +961,7 @@ class Studio(Arrangement):
         samples = self.transport.stop()
         self.play_end = None
         self.play_btn.config(image=self.art.icon("play","dark"))
+        self.show_pause(self.pause_btn)
         if mode == "record":
             self.record_level = None
             self.cursor = self.transport.record_start
@@ -1102,6 +1159,8 @@ class Studio(Arrangement):
         t = self.tracks[self.selected]
         value = prompt(self.root, "Spur umbenennen", "Name der Spur", t.name)
         if value and value.strip():
+            if self.ghosts and t.name in self.ghosts:
+                self.ghosts = self.ghosts-{t.name} | {value.strip()}
             self.edit(name=value.strip())
 
     def trim(self, front):
@@ -1607,12 +1666,12 @@ class Studio(Arrangement):
                               f" · Start bei {timestamp(self.transport.record_start)}")
             if self.roll:
                 self.roll.position()
-            elif self.transport.mode=="play" and self.loop and self.view_span and frame < self.view_start:
+            elif self.transport.mode=="play" and not self.paused and self.loop and self.view_span and frame < self.view_start:
                 self.set_view(frame-self.view_span*.05,self.view_span)
             elif self.transport.mode=="record" and self.view_span and frame>=self.view_start+self.view_span:
                 self.view_start = frame-self.view_span//8
                 self.draw()
-            elif (self.transport.mode=="play" and self.view_span is not None and not self.drag
+            elif (self.transport.mode=="play" and not self.paused and self.view_span is not None and not self.drag
                     and self.view_start+self.span() <= frame < self.duration()
                     and frame < (self.play_end or self.duration())):
                 self.set_view(frame-self.span()*.05,self.span())

@@ -261,7 +261,8 @@
       if (instrument === M.CUSTOM && !sample) throw new Error("Ungültiger eigener Klang im Projekt.");
       const track = M.makeTrack({
         name: String(entry.name || "Spur"), role: entry.role, gain: Number(entry.gain) || 0,
-        mute: Boolean(entry.mute), solo: Boolean(entry.solo), channels: Math.min(2, channels),
+        // Up to 0.8.4 both buttons could be on.
+        mute: Boolean(entry.mute && (!entry.solo || entry.role === "Melodievorlage")), solo: Boolean(entry.solo), channels: Math.min(2, channels),
         clips: instrument ? [] : clips, instrument, bpm: Number(entry.bpm) || 120,
         timbre: Array.isArray(entry.timbre) ? entry.timbre.slice(0, 3) : M.DEFAULT_TIMBRE.slice(), notes, extra, sample,
       });

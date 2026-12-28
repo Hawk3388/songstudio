@@ -11,17 +11,19 @@ import sounddevice as sd
 from arrangement import timestamp
 import kurve
 import schnitt
-from instrumente import BASSES, CUSTOM, DEFAULT_TIMBRE, HIGH, LOW, Note, SOUNDS, name, synthesize
+from instrumente import BASSES, CUSTOM, DEFAULT_TIMBRE, HIGH, LOW, Note, SOUNDS, finest_grid, name, synthesize
 
 LOAD_SOUND = "Klang laden …"
 from mischpult import RATE
-from oberflaeche import BG, PAPER, INK, SOFT, DARK, LIGHT, ACCENT, SUB, FIELD, CurveEditor, button, label, rule
+from oberflaeche import BG, PAPER, INK, SOFT, DARK, LIGHT, ACCENT, SUB, FIELD, CurveEditor, Dropdown, button, label, rule
 from transport import audio_rate, output_audio
 
 KEY, RULER, ROW = 90, 38, 22
 BLACK = {1, 3, 6, 8, 10}
 GRIDS = {"1/4": 1, "1/8": 2, "1/16": 4, "1/32": 8, "Triolen": 3}
 TOUCH = {"Sanft":32, "Leise":55, "Normal":96, "Kräftig":124}
+# Quiet enough to stay behind the notes of this track, yet different from each other.
+GHOSTS = ("#46608f","#80603f","#4d7a4b","#7b4f80","#7d7538","#35747f","#8a4f58","#5f5ba6")
 HINT_DRAW = "Klick setzt Note   ·   Ränder ziehen ändert Anfang oder Ende   ·   Markierte Noten gemeinsam ziehen   ·   Rechts ziehen löscht"
 HINT_SELECT = "Rahmen ziehen markiert   ·   Markierte Noten ziehen oder mit Pfeiltasten verschieben   ·   Strg+D wiederholt   ·   Entf löscht"
 
@@ -36,7 +38,9 @@ class PianoRoll(tk.Frame):
         self.paste_at_head = True
         self.undo_count = self.redo_count = 0
         self.beat_px = 76
-        self.division = 2
+        # Fine enough for the shortest note, so that every note lies on the grid.
+        self.grid_name = finest_grid(studio.tracks[index].notes,RATE*60/studio.tracks[index].bpm)
+        self.division = GRIDS[self.grid_name]
         self.velocity = 96
         # Like the velocity, the curve applies to marked and to new notes.
         curves = {n.curve for n in studio.tracks[index].notes}
@@ -50,6 +54,7 @@ class PianoRoll(tk.Frame):
         self.preview_device = None
         self.previewing = False
         self.ghosts = ()
+        self.count_text = ""
         self.tool = "draw"
         self.erasing = None
         self.place(x=0,y=0,relwidth=1,relheight=1)
@@ -89,8 +94,10 @@ class PianoRoll(tk.Frame):
         self.title.pack(side="left")
         bar.bind("<Configure>",self.align)
         button(bar,"",lambda:self.seek(0),BG,INK,icon("back")).pack(side="left",padx=1)
-        self.play = button(bar,"",self.play_song,ACCENT,BG,icon("play","dark"))
+        self.play = button(bar,"",self.play_or_stop,ACCENT,BG,icon("play","dark"))
         self.play.pack(side="left",padx=4)
+        self.pause = button(bar,"",self.pause_song,BG,INK,icon("pause"))
+        self.pause.pack(side="left",padx=1)
         self.loop = button(bar,"Loop",self.toggle_loop,BG,LIGHT)
         self.loop.config(width=7,padding=(4,6))
         self.loop.pack(side="left",padx=(4,0))
@@ -106,7 +113,8 @@ class PianoRoll(tk.Frame):
         probe = button(bar,"",None,ACCENT,BG)
         self.tool_styles = (self.tool_buttons["draw"].cget("style"),probe.cget("style"))
         probe.destroy()
-        button(bar,"  Speichern",self.save,BG,LIGHT,icon("save","muted")).pack(side="right")
+        self.save_btn = button(bar,"  Speichern",self.save,BG,LIGHT,icon("save","muted"))
+        self.save_btn.pack(side="right")
         self.redo_btn = button(bar,"",lambda:self.history(True),BG,LIGHT,icon("redo"))
         self.undo_btn = button(bar,"",lambda:self.history(False),BG,LIGHT,icon("undo"))
         for w,name in ((self.redo_btn,"redo"),(self.undo_btn,"undo")):
@@ -116,12 +124,16 @@ class PianoRoll(tk.Frame):
         controls.pack(fill="x")
 
         def choice(caption, values, width, changed):
-            label(controls,caption,9,SOFT).pack(side="left",padx=(0,7))
+            title = label(controls,caption,9,SOFT)
+            title.pack(side="left",padx=(0,7))
             w = ttk.Combobox(controls,values=values,state="readonly",width=width,height=len(values),
                              font=("Segoe UI",10))
             w.pack(side="left",padx=(0,20))
             w.bind("<<ComboboxSelected>>",lambda _:changed(w.get()))
+            self.captions.append((title,caption))
             return w
+
+        self.captions = []
 
         self.sound = choice("Klang",SOUNDS+(CUSTOM,LOAD_SOUND),12,self.set_sound)
         self.shape = button(controls,"  Formen",self.toggle_shape,FIELD,INK,icon("sliders","muted"))
@@ -155,11 +167,16 @@ class PianoRoll(tk.Frame):
         self.tempo.pack(side="left",ipady=3)
         self.tempo.bind("<Return>",lambda _:(self.set_tempo(),self.canvas.focus_set()))
         self.tempo.bind("<FocusOut>",lambda _:self.set_tempo())
-        label(controls,"BPM   ·   4/4",9,SOFT).pack(side="left",padx=(6,20))
+        self.meter = label(controls,"BPM   ·   4/4",9,SOFT)
+        self.meter.pack(side="left",padx=(6,20))
         self.grid_box = choice("Raster",tuple(GRIDS),7,self.set_grid)
-        self.grid_box.set("1/8")
+        self.grid_box.set(self.grid_name)
         self.touch = choice("Anschlag",tuple(TOUCH),7,self.set_velocity)
         self.touch.set("Normal")
+        self.ghost_btn = button(controls,"",None,FIELD,INK)
+        self.ghost_btn.pack(side="left",padx=(0,16))
+        self.ghost_btn.configure(padding=(8,3))
+        self.ghost_menu = Dropdown(self.ghost_btn,self.ghost_entries)
         for text, factor in (("+",1.3),("−",1/1.3)):
             button(controls,text,lambda f=factor:self.zoom(f),FIELD,INK).pack(side="right",padx=2)
         self.count = label(controls,"",9,SOFT)
@@ -189,6 +206,14 @@ class PianoRoll(tk.Frame):
         place = self.app.back_btn.winfo_rootx()-self.winfo_rootx()-15
         if self.app.back_btn.winfo_ismapped() and place > self.back.winfo_reqwidth()+60:
             self.lead.config(width=place)
+        # Narrow windows lose captions, never a button.
+        narrow = self.winfo_width() < 1180
+        self.save_btn.config(text="" if narrow else "  Speichern")
+        self.meter.config(text="BPM" if narrow else "BPM   ·   4/4")
+        for title, caption in self.captions:
+            title.config(text="" if narrow and caption != "Raster" else caption)
+        self.count.config(text="" if narrow else self.count_text)
+        self.show_ghosts()
         self.show_name()
 
     def show_name(self):
@@ -283,15 +308,15 @@ class PianoRoll(tk.Frame):
     def sync(self):
         t = self.track
         self.notes = t.notes
-        self.ghosts = tuple(n for i,lane in enumerate(self.app.tracks)
-                            if lane.instrument and i != self.index and not lane.mute for n in lane.notes)
+        self.show_ghosts()
         self.show_name()
         self.sound.set(t.instrument)
         self.tempo.delete(0,"end")
         self.tempo.insert(0,str(t.bpm))
         self.undo_btn.config(state="normal" if self.undo_count else "disabled")
         self.redo_btn.config(state="normal" if self.redo_count else "disabled")
-        self.count.config(text=f"{len(self.notes)} Noten" if len(self.notes)!=1 else "1 Note")
+        self.count_text = f"{len(self.notes)} Noten" if len(self.notes)!=1 else "1 Note"
+        self.count.config(text="" if self.winfo_width() < 1180 else self.count_text)
         self.show_tool()
         if not self.notes and self.tool == "draw":
             self.hint.config(text="Links Töne vorhören   ·   Im Raster Noten zeichnen   ·   Leertaste spielt den Song ab")
@@ -301,6 +326,53 @@ class PianoRoll(tk.Frame):
             self.curve = next(iter(self.selection)).curve
         self.refresh_controls()
         self.draw()
+
+    def other_tracks(self):
+        """Index and track of every other track with notes."""
+        return [(i,t) for i,t in enumerate(self.app.tracks) if t.instrument and i != self.index and t.notes]
+
+    def show_ghosts(self):
+        """The notes of the chosen tracks lie behind the own ones, each track in its color."""
+        chosen, others = self.app.ghosts, self.other_tracks()
+        shown = [(i,t) for i,t in others if (not t.mute if chosen is None else t.name in chosen)]
+        self.ghosts = tuple((n,GHOSTS[i%len(GHOSTS)]) for i,t in shown for n in t.notes)
+        text = "Alle" if chosen is None else "Keine" if not shown else shown[0][1].name if len(shown)==1 else f"{len(shown)} Spuren"
+        if self.winfo_width() < 1180:
+            text = "Schatten"
+        else:
+            text = "Schatten: "+(text if len(text)<15 else text[:13].rstrip()+"…")
+        self.ghost_btn.config(text=text+"  ▾",
+                              state="normal" if others else "disabled")
+
+    def ghost_entries(self):
+        menu, chosen = self.ghost_menu, self.app.ghosts
+        menu.delete(0,"end")
+        menu.headings.clear()
+        self.ghost_marks = []
+        def add(text, on, choose, color=None):
+            mark = tk.BooleanVar(menu,on)
+            swatch = tk.PhotoImage(master=menu,width=12,height=12)
+            if color:
+                swatch.put(color,to=(0,0,12,12))
+            self.ghost_marks += (mark,swatch)
+            menu.add_checkbutton(label=text,variable=mark,image=swatch,compound="left",command=lambda:self.choose_ghosts(choose))
+        menu.add_heading("Noten anderer Spuren im Hintergrund")
+        add("Alle hörbaren Spuren",chosen is None,None)
+        add("Keine",chosen is not None and not chosen,frozenset())
+        menu.add_separator()
+        for i,t in self.other_tracks():
+            # The first pick shows only that track. More clicks add or remove others.
+            add(t.name,chosen is not None and t.name in chosen,(chosen or frozenset())^{t.name},GHOSTS[i%len(GHOSTS)])
+
+    def choose_ghosts(self, names):
+        self.app.ghosts = names
+        self.show_ghosts()
+        self.draw()
+        if names:
+            # Stays open, so that several tracks can be picked in a row.
+            self.ghost_btn.after_idle(self.ghost_menu.open)
+        else:
+            self.canvas.focus_set()
 
     def set_tool(self, tool):
         self.tool = tool
@@ -337,7 +409,7 @@ class PianoRoll(tk.Frame):
             self.previewing = False
 
     def hear(self, pitch):
-        if self.app.transport.mode or self.app.pending:
+        if self.app.transport.mode and not self.app.paused or self.app.pending:
             return
         try:
             if self.preview_device is None:
@@ -541,7 +613,20 @@ class PianoRoll(tk.Frame):
         self.canvas.focus_set()
         self.draw()
 
-    def play_song(self):
+    def pause_song(self):
+        self.app.pause()
+        self.hint.config(text=self.app.status["text"])
+        self.canvas.focus_set()
+
+    def play_or_stop(self):
+        if self.app.paused:
+            self.app.stop()
+            self.canvas.focus_set()
+            self.position()
+        else:
+            self.play_song()
+
+    def play_song(self, paused=False):
         self.set_tempo()
         self.silence()
         self.canvas.focus_set()
@@ -549,7 +634,7 @@ class PianoRoll(tk.Frame):
         if not self.app.duration():
             self.hint.config(text="Setze zuerst eine Note ins Raster oder lade eine Audiospur.")
             return
-        self.app.play()
+        self.app.play(paused)
         self.position()
 
     def toggle_loop(self):
@@ -588,12 +673,13 @@ class PianoRoll(tk.Frame):
             if e.x<KEY:
                 self.start = 0
             start = self.frame(max(e.x,KEY),True)
+            paused = self.app.paused
             resume = self.app.transport.mode=="play" or bool(self.app.pending)
             if resume:
                 self.app.stop(reveal=False)
             self.seek(start)
             self.paste_at_head = True
-            self.drag = ("ruler",start,resume)
+            self.drag = ("ruler",start,resume,paused)
             return
         pitch = self.pitch(e.y)
         if e.x<KEY:
@@ -701,7 +787,7 @@ class PianoRoll(tk.Frame):
                                  "   ·   Ränder ziehen ändert die Länge   ·   Entf löscht")
             self.draw()
             return
-        resume = mode=="ruler" and self.drag[2]
+        resume, paused = self.drag[2:4] if mode=="ruler" else (False,False)
         still = mode!="ruler" and abs(e.x-self.drag[2])<=3 and self.pitch(e.y)==self.drag[3]
         if mode=="move" and still and len(self.selection)>1:
             # A plain click on a marked note keeps only that note.
@@ -714,7 +800,7 @@ class PianoRoll(tk.Frame):
         self.drag = None
         if mode=="ruler":
             if resume:
-                self.play_song()
+                self.play_song(paused)
             self.draw()
         else:
             self.replace_selection(self.pending)
@@ -797,6 +883,8 @@ class PianoRoll(tk.Frame):
     def shortcut(self, key):
         if key == "<space>":
             self.play_song()
+        elif key == "<p>":
+            self.pause_song()
         elif key == "<Escape>":
             if self.drag:
                 self.drag = None
@@ -884,8 +972,8 @@ class PianoRoll(tk.Frame):
             c.create_rectangle(max(KEY,self.x(a)),RULER-5,max(KEY,self.x(b)),RULER,fill=ACCENT,outline="")
         self.show_curve()
         moving = self.drag and self.drag[0] not in ("ruler","box")
-        for n in self.ghosts:
-            self.bar(n,width,height,ghost=True)
+        for n, color in self.ghosts:
+            self.bar(n,width,height,ghost=color)
         for n in self.notes:
             if self.erasing and n in self.erasing:
                 continue
@@ -896,12 +984,12 @@ class PianoRoll(tk.Frame):
                 self.bar(n,width,height,True)
         self.position(False)
 
-    def bar(self, n, width, height, selected=False, ghost=False):
+    def bar(self, n, width, height, selected=False, ghost=None):
         a,b,y = max(KEY,self.x(n.start)), min(width,self.x(n.end)), self.y(n.pitch)
         if b<=a or y>=height or y<RULER:
             return
         c = self.canvas
-        color = "#3b4a66" if ghost else "#8ecbff" if selected else ACCENT
+        color = ghost if ghost else "#8ecbff" if selected else ACCENT
         if not selected and not ghost and self.track.instrument in BASSES:
             color="#b9a2ff"
         shaped = n.curve and not ghost and b-a > 6
@@ -930,6 +1018,7 @@ class PianoRoll(tk.Frame):
         frame = app.transport.location() if playing else app.cursor
         self.timer.config(text=timestamp(frame).zfill(9))
         self.play.config(image=app.art.icon("stop" if playing or app.pending else "play","dark"))
+        app.show_pause(self.pause)
         self.loop.config(text="Loop an" if app.loop else "Loop",
                          style=self.play.cget("style") if app.loop else self.app.loop_style)
         c = self.canvas

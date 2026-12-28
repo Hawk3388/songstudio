@@ -31,6 +31,17 @@ test("copy and paste inserts behind the target and moves later audio", () => {
   assert.deepStrictEqual(tracks[0].clips.map(c => [c.offset, c.start, c.stop]), [[0, 0, 100], [100, 10, 30]]);
 });
 
+test("the grid follows the shortest note", () => {
+  const beat = 22050, grid = (...list) => M.finestGrid(list.map(([at, length]) => [Math.round(at * beat), Math.round((at + length) * beat), 60, 96]), beat);
+  assert.strictEqual(M.finestGrid([], beat), "1/8");
+  assert.strictEqual(grid([0, 1], [1, .5]), "1/8");
+  assert.strictEqual(grid([0, 1], [1.25, .5]), "1/16");
+  assert.strictEqual(grid([0, 1], [1, .25]), "1/16");
+  assert.strictEqual(grid([0, .125]), "1/32");
+  assert.strictEqual(grid([0, 1 / 3], [1 / 3, 1 / 3]), "Triolen");
+  assert.strictEqual(grid([.09, .25], [1.59, 1]), "1/16");
+});
+
 test("notes and recordings never share a track", () => {
   const a = audio([clip("a", 0, 100, 0)]), n = notes([[0, 50, 40, 96]]);
   const board = M.copyRange([a, n], [1], 0, 50);
