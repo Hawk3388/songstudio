@@ -1,6 +1,7 @@
 "use strict";
 // Klänge für Notenspuren. Die Synthesizer folgen Studioquelle/synth.py, die Aufnahmeklänge
 // der Desktop-App (E-Piano, Gitarre und in älteren Projekten Wurli, E-Bass, Pick-Bass) werden hier nachgebildet.
+// Das Klavier spielt Aufnahmen aus klavier.js.
 (function (root) {
   const M = root.SW.model;
   const RATE = M.RATE;
@@ -10,6 +11,8 @@
   const renders = new Map();
   const sampleBuffers = new Map();
   let lookup = () => null;
+  const folder = document.currentScript ? document.currentScript.src.replace(/[^/]*$/, "") : "js/";
+  let piano = null, loading = null;
 
   const hzOf = pitch => 440 * Math.pow(2, (pitch - 69) / 12);
   const opened = (bright, vel) => Math.pow(2, (bright - 55) / 20 + (vel - 96) / 42);
@@ -24,7 +27,7 @@
     // Same curve as Studioquelle/instrumente.synthesize for an imported sound.
     if (sound === M.CUSTOM) return .045 + 1.35 * Math.pow(timbre[1] / 100, 2);
     if (DRUMS[sound]) return DRUMS[sound] * Math.pow(2, (timbre[1] - 40) / 40);
-    const base = { "808 Slide": .1, "Bläser": .16, "Riser": .05, "Bass": .06, "808": .12, "E-Bass": .08, "Pick-Bass": .07, "E-Piano": .35, "Wurli": .25,
+    const base = { "808 Slide": .1, "Bläser": .16, "Riser": .05, "Bass": .06, "808": .12, "E-Bass": .08, "Pick-Bass": .07, "Klavier": .3, "E-Piano": .35, "Wurli": .25,
       "Gitarre": .3, "E-Gitarre": .22, "Zerrgitarre": .13, "Pluck": .25, "Fläche": .9 }[sound] || .2;
     return base * Math.pow(2, (timbre[1] - 40) / 22);
   }
@@ -368,6 +371,55 @@
     src.start(when);
   }
 
+  /** The recordings of the piano, fetched once when a track first needs them. */
+  function loadPiano() {
+    if (!loading) {
+      loading = new Promise((resolve, reject) => {
+        // A script also loads when index.html is opened from the disk.
+        const script = document.createElement("script");
+        script.src = folder + "klavier.js";
+        script.onload = resolve;
+        script.onerror = () => { script.remove(); reject(new Error("Das Klavier konnte nicht geladen werden. Prüfe die Internetverbindung und versuche es erneut.")); };
+        document.head.append(script);
+      }).then(async () => {
+        const ctx = new OfflineAudioContext(1, 1, RATE);
+        const keys = await Promise.all(Object.entries(root.SW.piano).map(async ([key, [cents, data]]) => {
+          const buffer = await ctx.decodeAudioData(Uint8Array.from(atob(data), c => c.charCodeAt(0)).buffer);
+          // Browsers differ in the silence they leave in front of an MP3.
+          const sides = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
+          let peak = 0, first = 0;
+          for (const d of sides) for (let i = 0; i < RATE / 5; i++) peak = Math.max(peak, Math.abs(d[i]));
+          while (sides.every(d => Math.abs(d[first]) < peak * .05)) first++;
+          return { root: +key, cents, buffer, start: Math.max(0, first / RATE - .0015) };
+        }));
+        delete root.SW.piano;
+        piano = keys;
+      }).catch(error => { loading = null; throw error; });
+    }
+    return loading;
+  }
+
+  /** Grand piano. The nearest recorded key at another speed, a softer touch sounds darker. */
+  function grand(ctx, out, hz, when, end, vel, timbre, rel) {
+    const pitch = 69 + 12 * Math.log2(hz / 440);
+    const key = piano.reduce((a, b) => Math.abs(b.root - pitch) < Math.abs(a.root - pitch) ? b : a);
+    const src = ctx.createBufferSource();
+    src.buffer = key.buffer;
+    src.playbackRate.value = Math.pow(2, (pitch - key.root + key.cents / 100) / 12);
+    const shelf = ctx.createBiquadFilter(), db = 2 + (timbre[0] - 55) * .18 + (vel - 96) * .1;
+    shelf.type = "highshelf";
+    shelf.frequency.value = 1350;
+    shelf.gain.value = db;
+    const vca = ctx.createGain(), level = .78 * vel / 96 * Math.pow(10, -.18 * db / 20);
+    vca.gain.setValueAtTime(0, when);
+    vca.gain.linearRampToValueAtTime(level, when + .0015);
+    vca.gain.setValueAtTime(level, end);
+    vca.gain.setTargetAtTime(0, end, rel / 4);
+    src.connect(shelf).connect(vca).connect(out);
+    src.start(when, key.start);
+    src.stop(end + rel * 2);
+  }
+
   /** FM electric piano. The modulator decays faster than the tone, as on a struck tine. */
   function epiano(ctx, out, hz, when, end, vel, timbre, rel, wurli) {
     const tone = opened(timbre[0], vel);
@@ -572,7 +624,7 @@
   const VOICES = {
     "E-Gitarre": (c, o, h, w, e, v, t, r) => electric(c, o, h, w, e, v, t, r, false),
     "Zerrgitarre": (c, o, h, w, e, v, t, r) => electric(c, o, h, w, e, v, t, r, true),
-    "Pluck": pluck, "Fläche": pad, "Bass": bass, "808": sub808,
+    "Klavier": grand, "Pluck": pluck, "Fläche": pad, "Bass": bass, "808": sub808,
     "808 Slide": slide808, "Bläser": brass, "Riser": riser,
     "E-Piano": (c, o, h, w, e, v, t, r) => epiano(c, o, h, w, e, v, t, r, false),
     "Wurli": (c, o, h, w, e, v, t, r) => epiano(c, o, h, w, e, v, t, r, true),
@@ -724,6 +776,14 @@
     if (!track.notes.length) return Promise.resolve(null);
     const key = renderKey(track);
     if (renders.has(key)) return renders.get(key);
+    const job = track.instrument === "Klavier" ? loadPiano().then(() => rendered(track)) : rendered(track);
+    renders.set(key, job);
+    job.catch(() => renders.delete(key));  // try again next time
+    if (renders.size > 40) renders.delete(renders.keys().next().value);
+    return job;
+  }
+
+  function rendered(track) {
     const at = Math.min(...track.notes.map(n => n[0]));
     const last = Math.max(...track.notes.map(n => n[1]));
     const tail = release(track.instrument, track.timbre) * 2 + (track.timbre[2] > 0 ? 1.4 : .2);
@@ -734,13 +794,16 @@
     track.notes.forEach(([s, e, p, v, curve], i) => {
       voice(ctx, amps ? amps[i] : input, track.instrument, p, (s - at) / RATE, (e - s) / RATE, v, track.timbre, track.sample, curve);
     });
-    const job = ctx.startRendering().then(buffer => ({ buffer, at }));
-    renders.set(key, job);
-    if (renders.size > 40) renders.delete(renders.keys().next().value);
-    return job;
+    return ctx.startRendering().then(buffer => ({ buffer, at }));
   }
 
   function preview(ctx, destination, sound, pitch, vel, timbre, seconds = .45, sample = null, curve = null) {
+    if (sound === "Klavier" && !piano) {
+      const asked = performance.now();
+      // A key pressed long before the recordings arrive stays silent.
+      loadPiano().then(() => { if (performance.now() - asked < 1500) preview(ctx, destination, sound, pitch, vel, timbre, seconds, sample, curve); }).catch(() => {});
+      return;
+    }
     const input = bus(ctx, destination, timbre);
     voice(ctx, input, sound, pitch, ctx.currentTime + .01, seconds, vel, timbre, sample, curve);
   }

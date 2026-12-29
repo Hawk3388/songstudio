@@ -17,7 +17,7 @@ Songstudio im Browser, ohne Installation. Die Oberfläche entspricht der Desktop
 
 ## Was nur die Desktop-App kann
 
-Auto-Tune, Hall und Chor, Automix, Pegelanpassung des Gesangs, MP3-Export und Audacity-Import. E-Piano und Gitarre klingen im Browser ähnlich, sind aber nachgebaut statt aufgenommen.
+Auto-Tune, Hall und Chor, Automix, Pegelanpassung des Gesangs, MP3-Export und Audacity-Import. E-Piano und Gitarre klingen im Browser ähnlich, sind aber nachgebaut statt aufgenommen. Das Klavier spielt echte Aufnahmen, im Web mit einer statt vier Anschlagstärken. Sie werden erst geladen, wenn eine Spur das Klavier benutzt (gut 1 MB).
 
 ## Starten
 
@@ -40,6 +40,7 @@ Getestet mit Microsoft Edge (Chromium). Chrome sollte sich gleich verhalten, Fir
 | `js/files.js` | WAV, ZIP und das `.songstudio`-Format |
 | `js/engine.js` | Wiedergabe, Aufnahme und Export mit der Web-Audio-API |
 | `js/synth.js` | Klänge der Notenspuren |
+| `js/klavier.js` | Aufnahmen für das Klavier: [Salamander Grand Piano V3](https://github.com/sfzinstruments/SalamanderGrandPiano) von Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | `js/store.js` | Sitzung im Browser (IndexedDB) |
 | `js/board.js` | Spuransicht |
 | `js/roll.js` | Piano-Roll |

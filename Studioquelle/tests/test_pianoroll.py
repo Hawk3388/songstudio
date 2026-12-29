@@ -18,7 +18,7 @@ from arrangement import LEFT
 from autoexport import export_mix
 from autoexport import timeline
 import instrumente
-from instrumente import BASSES, DRUMS, ELECTRIC, NEW_SOUNDS, Note, OLD_SOUNDS, SOUNDS, retime
+from instrumente import BASSES, DRUMS, ELECTRIC, NEW_SOUNDS, Note, OLD_SOUNDS, PIANO, SOUNDS, retime
 from klangabgleich import loudness
 import kurve
 import sampler
@@ -68,6 +68,25 @@ class InstrumentTests(unittest.TestCase):
             for pitch in range(28,53) if sound in BASSES else range(40,90):
                 attack = abs(tone(sound,pitch,RATE//5))
                 self.assertLess(np.argmax(attack > .15*attack.max()),.008*RATE,(sound,pitch))
+
+    def test_piano_is_stereo_changes_with_the_touch_and_rings_on(self):
+        self.assertEqual(len(sampler.regions()["Klavier"][1]),100)
+        for pitch in range(24,97,4):
+            for velocity in (40,70,96,120):
+                note = instrumente.tone("Klavier",pitch,RATE,velocity)
+                self.assertEqual(note.shape,(RATE,2))
+                self.assertLess(np.corrcoef(note.T)[0,1],.98)
+                # The microphones must not cancel each other on a phone.
+                self.assertGreater(np.std(note.mean(axis=1)),.84*np.sqrt(np.mean(note**2)),pitch)
+        soft, hard = (treble(tone("Klavier",60,RATE,v)) for v in (40,120))
+        self.assertGreater(hard,2*soft)
+        # A key held longer than its recording fades on without a jump or a gap.
+        for pitch in (24,60,96):
+            held = instrumente.tone("Klavier",pitch,14*RATE)
+            level = 20*np.log10(np.sqrt(np.add.reduceat((held**2).mean(axis=1),np.arange(0,12*RATE,RATE)))+1e-9)
+            self.assertLess(np.diff(level).max(),2,pitch)
+            if pitch < 90:  # the highest strings die away within a second
+                self.assertGreater(np.diff(level[:10]).min(),-22,pitch)
 
     def test_pluck_opens_bright_and_pad_swells_in_stereo(self):
         for pitch in (48,60,72):
@@ -143,7 +162,7 @@ class InstrumentTests(unittest.TestCase):
     def test_removed_sounds_still_play_and_new_ones_need_a_newer_version(self):
         self.assertFalse(set(OLD_SOUNDS)&set(SOUNDS))
         with tempfile.TemporaryDirectory() as folder:
-            for sound in set(OLD_SOUNDS+NEW_SOUNDS+ELECTRIC):
+            for sound in set(OLD_SOUNDS+NEW_SOUNDS+ELECTRIC+PIANO):
                 path = Path(folder)/"Klang.songstudio"
                 lane = Track.instrument_track("Spur",sound).with_notes([Note(0,RATE//2,48)])
                 save_project(path,[lane])
@@ -151,7 +170,7 @@ class InstrumentTests(unittest.TestCase):
                     version = json.loads(archive.read("projekt.json"))["version"]
                 if sound in ("Riser","808 Slide","Hi-Hat offen"):
                     self.assertNotIn(sound,SOUNDS)
-                self.assertEqual(version,12 if sound in ELECTRIC else 10 if sound in NEW_SOUNDS else 7)
+                self.assertEqual(version,13 if sound in PIANO else 12 if sound in ELECTRIC else 10 if sound in NEW_SOUNDS else 7)
                 loaded, = load_project(path)
                 self.assertEqual(loaded.instrument,sound)
                 self.assertGreater(abs(loaded.asset.samples).max(),.01)

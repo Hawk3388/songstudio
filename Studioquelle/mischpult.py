@@ -694,7 +694,9 @@ def save_project(path, tracks):
             curves = any(part.curve for t in tracks for part in (*t.notes, *t.clips))
             # The electric guitars are unknown to 0.8.2 and older.
             electric = any(t.instrument in instrumente.ELECTRIC for t in tracks)
-            version = (12 if electric else 11 if curves else 10 if new else 9 if sounds else 8 if any("blocks" in e for e in entries)
+            # The piano is unknown to 0.8.5 and older.
+            piano = any(t.instrument in instrumente.PIANO for t in tracks)
+            version = (13 if piano else 12 if electric else 11 if curves else 10 if new else 9 if sounds else 8 if any("blocks" in e for e in entries)
                        else 7 if any(t.instrument for t in tracks) else 5)
             archive.writestr("projekt.json", json.dumps({"version": version, "tracks": entries}, ensure_ascii=False))
     atomic_file(path, write)
@@ -704,7 +706,7 @@ def load_project(path):
     tracks = []
     with ZipFile(path) as archive:
         manifest = json.loads(archive.read("projekt.json"))
-        if manifest.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
+        if manifest.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13):
             raise ValueError("Diese Projektversion wird nicht unterstützt.")
         assets = {}
         empty = Asset(np.zeros((1,1), dtype="float32"))

@@ -31,14 +31,14 @@ Wähle auf der Startseite **Notenspur erstellen** oder im Projekt **Spur hinzuf�
 Die Klangauswahl enthält das, was man für einen kompletten Song braucht:
 
 - **Bass:** **808** beginnt mit einem kurzen Tonhöhenabfall und klingt danach langsam aus. **Bass** ist ein runder, gehaltener Synthbass.
-- **Melodie:** **E-Piano**, **Gitarre** (Nylonsaiten), **E-Gitarre** (clean), **Zerrgitarre** (E-Gitarre mit verzerrtem Verstärker), **Pluck** (kurzer, breiter Synthesizerton), **Fläche** (schwillt an, für lange Akkorde) und **Bläser** (rutschen kurz in den Ton, für Riffs).
+- **Melodie:** **Klavier** (echter Flügel), **E-Piano**, **Gitarre** (Nylonsaiten), **E-Gitarre** (clean), **Zerrgitarre** (E-Gitarre mit verzerrtem Verstärker), **Pluck** (kurzer, breiter Synthesizerton), **Fläche** (schwillt an, für lange Akkorde) und **Bläser** (rutschen kurz in den Ton, für Riffs).
 - **Drums und Effekte:** **Kick**, **Clap**, **Hi-Hat** und **Crash** klingen immer ganz aus, egal wie kurz die Note ist. In Originalhöhe spielen sie auf C4. Lege für jeden Schlagzeugklang eine eigene Spur an, über **Spur hinzufügen → Drums**.
 
-E-Bass, Pick-Bass, Wurli, Riser, 808 Slide und Hi-Hat offen stehen nicht mehr in der Auswahl. Ältere Projekte spielen sie unverändert. Projekte mit 808 Slide, Bläser oder einem Klang aus Drums und Effekte lassen sich mit Version 0.6.1 und älter nicht öffnen. Projekte mit E-Gitarre oder Zerrgitarre lassen sich mit Version 0.8.2 und älter nicht öffnen.
+E-Bass, Pick-Bass, Wurli, Riser, 808 Slide und Hi-Hat offen stehen nicht mehr in der Auswahl. Ältere Projekte spielen sie unverändert. Projekte mit 808 Slide, Bläser oder einem Klang aus Drums und Effekte lassen sich mit Version 0.6.1 und älter nicht öffnen. Projekte mit E-Gitarre oder Zerrgitarre lassen sich mit Version 0.8.2 und älter nicht öffnen, Projekte mit Klavier nicht mit 0.8.5 und älter.
 
 Bei der Zerrgitarre laufen alle gleichzeitigen Noten durch einen gemeinsamen Verstärker. Am besten klingen Powerchords aus Grundton, Quinte und Oktave, zum Beispiel E2, H2 und E3. **Brillanz** unter **Formen** macht den Klang schärfer oder dunkler.
 
-Bei den Synthesizerklängen öffnen Brillanz und Anschlag das Filter: Höhere Werte klingen heller und schärfer. Beim E-Piano wechseln je nach Anschlag die Aufnahmen. Über **Formen** regelst du Brillanz, Ausklang und Raum pro Spur. **Anschlag** bestimmt die Stärke der ausgewählten und der nächsten Noten. Beginne für eine ruhigere Melodie mit „Leise“ und betone einzelne Noten mit „Normal“ oder „Kräftig“.
+Bei den Synthesizerklängen öffnen Brillanz und Anschlag das Filter: Höhere Werte klingen heller und schärfer. Bei Klavier und E-Piano wechseln je nach Anschlag die Aufnahmen. Über **Formen** regelst du Brillanz, Ausklang und Raum pro Spur. **Anschlag** bestimmt die Stärke der ausgewählten und der nächsten Noten. Beginne für eine ruhigere Melodie mit „Leise“ und betone einzelne Noten mit „Normal“ oder „Kräftig“.
 
 ### Lautstärkekurve
 
@@ -64,6 +64,8 @@ Alle Notenspuren verwenden denselben 4/4-Takt und starten bei 120 BPM. Stelle da
 Beim Öffnen siehst du dein Projekt sofort, die Töne der Notenspuren berechnet Songstudio im Hintergrund. Fertige Notenclips gespeicherter Projekte liegen in `%LOCALAPPDATA%\Songstudio\Klangspeicher`, damit sie beim nächsten Öffnen gleich spielbereit sind. Der Ordner wird höchstens 400 MB groß. Du kannst ihn jederzeit löschen, deine Projekte stecken nicht darin.
 
 ### Instrumentenaufnahmen
+
+Das Klavier ist ein Yamaha-Flügel, aufgenommen von Alexander Holm, für SFZ aufbereitet von kinwie. [Salamander Grand Piano V3](https://github.com/sfzinstruments/SalamanderGrandPiano) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) · [Bearbeitungen und Quellen](Studioquelle/medien/Klavier.txt)
 
 E-Piano und Wurli verwenden Aufnahmen von Greg Sullivan, für SFZ aufbereitet von kinwie. [Greg Sullivan’s E-Pianos](https://github.com/sfzinstruments/GregSullivan.E-Pianos) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) · [Bearbeitungen und Quellen](Studioquelle/medien/E-Pianos.txt)
 

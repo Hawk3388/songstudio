@@ -15,7 +15,7 @@ from pegel import RATE, resample
 
 # The sounds on offer. A track plays one of them.
 LOW_SOUNDS = ("808", "Bass")
-MELODIES = ("E-Piano", "Gitarre", "E-Gitarre", "Zerrgitarre", "Pluck", "Fläche", "Bläser")
+MELODIES = ("Klavier", "E-Piano", "Gitarre", "E-Gitarre", "Zerrgitarre", "Pluck", "Fläche", "Bläser")
 DRUMS = ("Kick", "Clap", "Hi-Hat", "Crash")
 SOUNDS = LOW_SOUNDS + MELODIES + DRUMS
 # No longer on offer, but older projects keep playing them unchanged.
@@ -26,6 +26,7 @@ UNPITCHED = DRUMS + ("Riser", "Hi-Hat offen")
 # Older versions cannot open a project with these.
 NEW_SOUNDS = ("808 Slide", "Bläser", "Riser", "Hi-Hat offen") + DRUMS
 ELECTRIC = ("E-Gitarre", "Zerrgitarre")  # new in 0.8.3
+PIANO = ("Klavier",)  # new in 0.8.6
 # An imported snippet played at any pitch. The track keeps the audio as a Sample.
 CUSTOM = "Eigener Klang"
 INSTRUMENTS = SOUNDS + OLD_SOUNDS + (CUSTOM,)
@@ -244,7 +245,7 @@ def tone(sound, pitch, frames, velocity=96, brightness=55, release=0):
 
 
 # Treble lift in dB. The recordings were made without any studio processing.
-PRESENCE = {"E-Piano":4.5, "Wurli":2.5, "Gitarre":2, "E-Bass":7, "Pick-Bass":3}
+PRESENCE = {"Klavier":2, "E-Piano":4.5, "Wurli":2.5, "Gitarre":2, "E-Bass":7, "Pick-Bass":3}
 
 
 def _recorded(sound, pitch, frames, velocity, brightness):
@@ -254,9 +255,9 @@ def _recorded(sound, pitch, frames, velocity, brightness):
     db = PRESENCE[sound] + (brightness-55)*.18 + (velocity-96)*.05
     gain = 10**(db/20)
     pole = np.exp(-2*np.pi*(520 if sound in BASSES else 1350)/RATE)
-    low = signal.lfilter([1-pole],[1,-pole],body)
+    low = signal.lfilter([1-pole],[1,-pole],body,axis=0)
     body = (low + (body-low)*gain) * gain**(-.18)
-    return body[:,None], .0015
+    return body if body.ndim > 1 else body[:,None], .0015
 
 
 def _voice(sound, pitch, frames, velocity, brightness, release):
@@ -373,7 +374,7 @@ def shape(sound, score, timbre=DEFAULT_TIMBRE):
         return frames+ROOM_DELAY+round(room_seconds(sound not in BASSES)*RATE)-1, 2
     if isinstance(sound,Sample):
         return frames, sound.samples.shape[1]
-    return frames, 2 if sound in synth.STEREO else 1
+    return frames, 2 if sound in synth.STEREO+sampler.STEREO else 1
 
 
 def synthesize(sound, score, timbre=DEFAULT_TIMBRE):

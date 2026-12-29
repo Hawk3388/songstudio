@@ -1,0 +1,13 @@
+Salamander Grand Piano V3 von Alexander Holm
+Flügel Yamaha C5, SFZ-Umsetzung von kinwie
+https://github.com/sfzinstruments/SalamanderGrandPiano/tree/3382bf9496bba2486f5ab0de55a264d1dfc38404
+
+Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+https://creativecommons.org/licenses/by/3.0/
+Der Lizenztext steht in Klavier.zip unter LICENSE.txt.
+
+Songstudio enthält 25 Tasten von C1 bis C7 in vier der 16 Anschlagstärken.
+Die Aufnahmen wurden auf 44,1 kHz umgerechnet, gekürzt, in der Stereobreite
+verringert, zwischen links und rechts ausgeglichen und als Ogg Vorbis kodiert.
+Abgleich.json ergänzt Startpunkt, Stimmung und Pegel aus eigener Messung.
+Songstudio Web enthält davon eine Anschlagstärke als MP3.

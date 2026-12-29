@@ -1,4 +1,4 @@
-"""Multisample playback. See medien/E-Pianos.txt and medien/Saiten.txt."""
+"""Multisample playback. See Klavier.txt, E-Pianos.txt and Saiten.txt in medien."""
 from fractions import Fraction
 from functools import lru_cache
 from io import BytesIO
@@ -13,14 +13,15 @@ import soundfile as sf
 from pegel import RATE, resample
 
 MEDIA = Path(__file__).with_name("medien")
-MODELS = {"E-Piano": "CP80", "Wurli": "EP200", "Gitarre": "Nylon",
+MODELS = {"Klavier": "Klavier", "E-Piano": "CP80", "Wurli": "EP200", "Gitarre": "Nylon",
           "E-Bass": "Finger", "Pick-Bass": "Pick"}
+STEREO = ("Klavier",)
 
 
 @lru_cache(maxsize=1)
 def banks():
     models = {}
-    for path in ("E-Pianos.zip","Saiten.zip"):
+    for path in ("Klavier.zip","E-Pianos.zip","Saiten.zip"):
         with ZipFile(MEDIA/path) as bank:
             for model, rows in json.loads(bank.read("regions.json")).items():
                 models[model] = (path, rows)
@@ -41,9 +42,10 @@ def regions():
 
 
 def read(path, filename):
+    """Samples as (frames,), or (frames, 2) for the grand piano."""
     with ZipFile(MEDIA/path) as bank:
         data, rate = sf.read(BytesIO(bank.read(filename)), dtype="float32")
-    if rate != RATE or data.ndim != 1:
+    if rate != RATE or data.shape[1:] not in ((), (2,)):
         raise ValueError("Unbekanntes Format in der Klangbank.")
     return data
 
@@ -51,7 +53,7 @@ def read(path, filename):
 def clean(data, root):
     """Remove key thumps and rumble below the recorded note."""
     cut = signal.butter(2,220*2**((root-69)/12),"highpass",fs=RATE,output="sos")
-    return signal.sosfilt(cut,data).astype(np.float32)
+    return signal.sosfilt(cut,data,axis=0).astype(np.float32)
 
 
 @lru_cache(maxsize=24)
@@ -64,20 +66,22 @@ def sustain(data, frames, hz):
     if frames <= len(data):
         return data[:frames]
     fade = min(RATE//12, len(data)//6)
-    target = data[-fade:]
+    mono = data if data.ndim == 1 else data.mean(axis=1)
+    target = mono[-fade:]
     # Find a similar passage about a quarter second earlier, within one period.
     centre = len(data)-fade-min(len(data)//2, RATE//4)
     radius = min(centre, round(RATE/hz))
-    search = data[centre-radius:centre+radius+fade]
+    search = mono[centre-radius:centre+radius+fade]
     start = centre-radius + int(np.argmax(signal.correlate(search,target,mode="valid")))
     loop = data[start:-fade].copy()
-    blend = np.linspace(0, 1, fade, dtype=np.float32)
-    loop[:fade] = target*(1-blend)+loop[:fade]*blend
-    out = np.empty(frames, np.float32)
+    column = (-1,)+(1,)*(data.ndim-1)
+    blend = np.linspace(0, 1, fade, dtype=np.float32).reshape(column)
+    loop[:fade] = data[-fade:]*(1-blend)+loop[:fade]*blend
+    out = np.empty((frames,)+data.shape[1:], np.float32)
     edge = len(data)-fade
     out[:edge] = data[:edge]
-    out[edge:] = np.resize(loop, frames-edge)
-    out[edge:] *= np.exp(-np.arange(frames-edge,dtype=np.float32)*(1.2/RATE))
+    out[edge:] = np.resize(loop, out[edge:].shape)  # repeats whole frames
+    out[edge:] *= np.exp(-np.arange(frames-edge,dtype=np.float32)*(1.2/RATE)).reshape(column)
     return out
 
 

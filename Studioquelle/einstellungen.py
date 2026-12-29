@@ -109,9 +109,10 @@ class Settings(Window):
 
     def show_credits(self):
         media = Path(__file__).with_name("medien")
-        text = "\n\n".join((media/f).read_text(encoding="utf-8").strip()
-                           for f in ("E-Pianos.txt","Saiten.txt"))
-        message(self,"Instrumente und Lizenzen",text)
+        # The last paragraph of each file explains the editing. It is too long for this window.
+        text = "\n\n".join((media/f).read_text(encoding="utf-8").strip().rpartition("\n\n")[0]
+                           for f in ("Klavier.txt","E-Pianos.txt","Saiten.txt"))
+        message(self,"Instrumente und Lizenzen",text+"\n\nSongstudio enthält eine bearbeitete Auswahl dieser Aufnahmen.")
 
     def save_devices(self, _):
         selected = [options[box.current()] for options, box in zip(self.options, self.selectors)]
