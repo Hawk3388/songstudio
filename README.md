@@ -4,7 +4,7 @@ Songstudio ist ein Mehrspur-Editor für Windows. Du kannst Mikrofon oder Keyboar
 
 ## Download
 
-Lade **Songstudio-Setup.exe** für Windows x64 herunter. Der Installer richtet Songstudio für dein Windows-Konto ein und legt auf Wunsch eine Desktop-Verknüpfung an. Als portable Ausgabe steht **Songstudio.exe** bereit. Beide enthalten Python, FFmpeg und die Audio-Laufzeit. [Windows-Installer](https://github.com/Hawk3388/songstudio/releases/latest/download/Songstudio-Setup.exe) · [Alle Downloads](https://github.com/Hawk3388/songstudio/releases/latest)
+Lade **Songstudio-Setup.exe** für Windows x64 herunter. Der Installer richtet Songstudio für dein Windows-Konto ein und legt auf Wunsch eine Desktop-Verknüpfung an. Als portable Ausgabe steht **Songstudio.exe** bereit. Sie entpackt sich bei jedem Start und braucht dafür einige Sekunden länger als die installierte Version. Beide enthalten Python, FFmpeg und die Audio-Laufzeit. [Windows-Installer](https://github.com/Hawk3388/songstudio/releases/latest/download/Songstudio-Setup.exe) · [Alle Downloads](https://github.com/Hawk3388/songstudio/releases/latest)
 
 Öffne **Datei → Einstellungen** oder mit **Strg+,**. Über **Nach Updates suchen** prüfst du die aktuelle stabile GitHub-Version. **Update installieren** lädt das Setup, vergleicht Größe und SHA-256-Prüfsumme und startet Songstudio nach der Installation neu. Bei offenen Änderungen kannst du vorher speichern oder abbrechen. Auch aus der portablen Ausgabe startet das Update eine Installation für dein Windows-Konto.
 
@@ -106,8 +106,10 @@ py -3.12 -m venv .venv
 .\Studioquelle\Bauen.ps1 -Python (Resolve-Path .\.venv\Scripts\python.exe).Path -FFmpegOrdner 'C:\Tools\ffmpeg'
 ```
 
-Für den Build wähle eine statische Windows-x64-Distribution von FFmpeg mit `bin/ffmpeg.exe` und `LICENSE` im angegebenen Ordner. Das Ergebnis liegt unter `Studioquelle/build/dist/Songstudio.exe`. [FFmpeg für Windows](https://www.gyan.dev/ffmpeg/builds/)
+Songstudio braucht von FFmpeg nur Ton. `bash Studioquelle/ffmpeg-bauen.sh ARBEITSORDNER` baut in Git Bash eine passende kleine Fassung unter LGPL 2.1 nach `StudioLaufzeit/ffmpeg`, die der Build von selbst findet. Dann entfällt `-FFmpegOrdner`. Du kannst stattdessen eine fertige statische Windows-x64-Distribution mit `bin/ffmpeg.exe` und `LICENSE` angeben, sie macht die App aber rund 80 MB größer. [FFmpeg für Windows](https://www.gyan.dev/ffmpeg/builds/)
 
-Mit dem zusätzlichen Parameter `-Installer` baut das Skript auch `Songstudio-Setup.exe` mit Inno Setup 6. Für ein Release die Versionsnummer in `Studioquelle/version.py` setzen und beide Dateien unter dem Tag `vX.Y.Z` veröffentlichen. Die Updateprüfung verwendet das neueste stabile Release mit diesem Setup-Dateinamen.
+Der Build erzeugt unter `Studioquelle/build/dist` den fertig entpackten Ordner `Songstudio` für das Setup und die portable `Songstudio.exe`.
+
+Mit dem zusätzlichen Parameter `-Installer` baut das Skript auch `Songstudio-Setup.exe` mit Inno Setup 6. Für ein Release die Versionsnummer in `Studioquelle/version.py` setzen und `Songstudio-Setup.exe` und `Songstudio.exe` unter dem Tag `vX.Y.Z` veröffentlichen. Die Updateprüfung verwendet das neueste stabile Release mit diesem Setup-Dateinamen.
 
 Bei 100 % Stärke im reinen Tonartmodus verwendet Songstudio x42-Autotune. [Lizenz](Studioquelle/x42/COPYING) · [Zugehöriger Quellstand](https://github.com/x42/fat1.lv2/tree/96b3da42673b8bb270e49acc6727ee7f9d53a20d)

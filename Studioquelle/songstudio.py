@@ -1,6 +1,6 @@
 """Songstudio – eigenständiger Mehrspur-Editor für Gesang, Beats und Keyboard."""
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 import math
 import queue
@@ -8,6 +8,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, ttk
 
+import start  # before sounddevice
 import numpy as np
 import sounddevice as sd
 
@@ -38,6 +39,10 @@ OPEN_PROJECT = [
     ("Audacity-Projekt", " ".join("*" + ext for ext in AUDACITY_SUFFIXES)),
     *PROJECT,
 ]
+FX_PRESETS = (("Intim",12,0),("Breiter Refrain",27,45),("Große Bühne",52,26))
+# Fields of a track that the side panel updates in place or does not show at all, see Studio.inspector.
+PANEL_LIVE = frozenset(("name","gain","import_gain","strength","hall","choir","mute","solo","bpm","timbre","channels",
+                        "asset","start","stop","offset","extra_clips","clip_name","clip_curve","instrument"))
 
 
 def clock(frame):
@@ -259,6 +264,7 @@ class Studio(Arrangement):
         sidebar.pack_propagate(False)
         self.fx_tab = self.advanced = False
         self.shown_track = -1
+        self.side_layout, self.side_live, self.curve_editor, self.hint = None, [], None, None
         self.side_view=tk.Canvas(sidebar,bg=PAPER,bd=0,highlightthickness=0)
         side_scroll=ttk.Scrollbar(sidebar,command=self.side_view.yview)
         def scroll_extent(lo,hi):
@@ -1179,8 +1185,10 @@ class Studio(Arrangement):
     def section(self, text):
         row=tk.Frame(self.side,bg=PAPER)
         row.pack(fill="x",pady=(9,5))
-        label(row,text.upper(),9,SOFT,True).pack(side="left",padx=(0,10))
+        title=label(row,text.upper(),9,SOFT,True)
+        title.pack(side="left",padx=(0,10))
         rule(row).pack(side="left",fill="x",expand=True)
+        return title
 
     def explanation(self, text):
         msg=label(self.side,text,10,SOFT)
@@ -1296,25 +1304,62 @@ class Studio(Arrangement):
                          + ("Markiere einen Block oder in der Piano-Roll einzelne Noten." if t.instrument else
                             "Klicke einen Block an, um nur ihn zu ändern."))
 
+    def panel_layout(self, t):
+        """Everything that decides which widgets the side panel shows and what is fixed in them.
+
+        The rest runs through self.side_live. Fields that are new in Track count as fixed.
+        """
+        if t is None:
+            return None
+        fixed=tuple(getattr(t,f.name) for f in fields(Track) if f.name not in PANEL_LIVE)
+        chosen=(t.strength in (65,76,100) and t.strength,
+                [(t.hall,t.choir)==(hall,choir) for _,hall,choir in FX_PRESETS],
+                t.role=="Melodievorlage" and t.mute,bool(t.instrument),t.instrument==CUSTOM)
+        return fixed,bool(t.clips),self.gain_range(t),chosen,self.fx_tab,self.advanced
+
+    def gain_range(self, t):
+        """(title, base, lowest, highest) of the volume slider."""
+        base=t.import_gain if t.role=="Gesang" and t.auto_mix else 0
+        gain=t.gain-base
+        balanced = (t.role == "Gesang" and t.preview().balance and not t.dry
+                    and any(b.role in ("Beat","Keyboard") and b.clips and not b.mute for b in self.tracks))
+        return ("Auto-Pegel · Korrektur" if balanced else "Lautstärke",base,
+                min(-36,math.floor(gain)),min(24-base,max(12,math.ceil(gain))))
+
+    def live(self, update):
+        """Run update(track) now and whenever the panel shows a changed track."""
+        self.side_live.append(update)
+        update(self.tracks[self.selected])
+
     def inspector(self):
-        self.curve_editor=None
+        """Show the selected track in the side panel. Its widgets stay as long as they fit."""
         job=getattr(self,"inspector_job",None)
         if job is not None:
             self.inspector_job=None
             self.root.after_cancel(job)
-        p=self.side
-        for w in p.winfo_children():
-            w.destroy()
-        self.hint=None
         if self.selected != self.shown_track:
             self.side_view.yview_moveto(0)
             self.shown_track=self.selected
             self.advanced=False
-        if not 0<=self.selected<len(self.tracks):
+        t=self.tracks[self.selected] if 0<=self.selected<len(self.tracks) else None
+        layout=self.panel_layout(t)
+        if self.side_layout==(layout,):
+            for update in self.side_live:
+                update(t)
+            if self.curve_editor is not None:
+                self.refresh_curve()
+            self.key_hint()
+            return
+        self.side_layout=(layout,)
+        self.side_live=[]
+        self.curve_editor=self.hint=None
+        p=self.side
+        for w in p.winfo_children():
+            w.destroy()
+        if t is None:
             label(p,"Keine Spur ausgewählt",13,INK,True).pack(anchor="w",pady=(2,6))
             self.explanation("Eine Aufnahme oder eingefügte Auswahl bekommt hier eine neue Spur.")
             return
-        t=self.tracks[self.selected]
         header=tk.Frame(p,bg=PAPER)
         header.pack(fill="x")
         if t.instrument:
@@ -1329,7 +1374,8 @@ class Studio(Arrangement):
         menu=button(header,"",lambda:self.lane_menu.open(menu),PAPER,INK,self.art.icon("more","muted"))
         menu.configure(padding=(4,3))
         menu.pack(side="right")
-        title=label(p,t.name if len(t.name)<=44 else t.name[:41]+"…",14,INK,True)
+        title=label(p,"",14,INK,True)
+        self.live(lambda t:title.config(text=t.name if len(t.name)<=44 else t.name[:41]+"…"))
         title.config(wraplength=256,justify="left",cursor="hand2")
         title.bind("<Double-Button-1>",lambda e:self.rename())
         title.pack(anchor="w",pady=(2,9))
@@ -1339,18 +1385,17 @@ class Studio(Arrangement):
             self.explanation("Nur zum Mithören. Die Vorlage wird nie mit exportiert.")
             self.curve_section(t)
             return
-        gain=t.gain-t.import_gain if t.role=="Gesang" and t.auto_mix else t.gain
-        base=t.import_gain if t.role=="Gesang" and t.auto_mix else 0
-        balanced = (t.role == "Gesang" and t.preview().balance and not t.dry
-                    and any(b.role in ("Beat","Keyboard") and b.clips and not b.mute for b in self.tracks))
-        self.slider("Auto-Pegel · Korrektur" if balanced else "Lautstärke","gain",
-                    gain,min(-36,math.floor(gain)),min(24-base,max(12,math.ceil(gain))),"dB")
+        title_text,base,low,high=self.gain_range(t)
+        self.slider(title_text,"gain",lambda t:t.gain-base,low,high,"dB")
         if t.instrument:
-            self.section(t.instrument)
+            sound=self.section("")
+            self.live(lambda t:sound.config(text=t.instrument.upper()))
             button(p,"  Noten bearbeiten",lambda:self.open_roll(self.selected),FIELD,INK,
                    self.art.icon("keys","accent")).pack(fill="x",pady=6)
-            count = "1 Note" if len(t.notes)==1 else f"{len(t.notes)} Noten"
-            label(p,f"{count}   ·   {t.bpm} BPM",10,SOFT).pack(anchor="w",pady=5)
+            count=label(p,"",10,SOFT)
+            count.pack(anchor="w",pady=5)
+            self.live(lambda t:count.config(
+                text=("1 Note" if len(t.notes)==1 else f"{len(t.notes)} Noten")+f"   ·   {t.bpm} BPM"))
             if t.instrument == CUSTOM:
                 shown = t.sample.name if len(t.sample.name) <= 34 else t.sample.name[:31]+"…"
                 label(p,f"„{shown}“   ·   {len(t.sample.samples)/RATE:.2f} s",10,LIGHT).pack(anchor="w",pady=(8,2))
@@ -1382,11 +1427,11 @@ class Studio(Arrangement):
         if t.dry:
             self.explanation("Alle Stimmeffekte sind beim Abspielen und Exportieren aus.")
         if self.fx_tab:
-            self.slider("Stereo-Hall","hall",t.hall,0,100,"%")
-            self.slider("Chor","choir",t.choir,0,100,"%")
+            self.slider("Stereo-Hall","hall",lambda t:t.hall,0,100,"%")
+            self.slider("Chor","choir",lambda t:t.choir,0,100,"%")
             self.switch("Kurzer Raum","room",t)
             self.section("Vorgaben")
-            for text,hall,choir in (("Intim",12,0),("Breiter Refrain",27,45),("Große Bühne",52,26)):
+            for text,hall,choir in FX_PRESETS:
                 active=(hall,choir)==(t.hall,t.choir) and not t.room and not t.dry
                 button(p,text,lambda h=hall,c=choir:self.edit(hall=h,choir=c,room=False,dry=False),
                        FIELD if active else SUB,ACCENT if active else LIGHT).pack(fill="x",pady=2)
@@ -1405,7 +1450,7 @@ class Studio(Arrangement):
             item.pack(side="left",expand=True,fill="x")
         v=t.preview() if not t.dry else replace(t,dry=False).preview()
         if v.tune:
-            self.slider("Stärke","strength",t.strength,0,100,"%")
+            self.slider("Stärke","strength",lambda t:t.strength,0,100,"%")
         else:
             self.switch("Tonhöhe korrigieren","tune",v)
         self.curve_section(t)
@@ -1435,7 +1480,9 @@ class Studio(Arrangement):
             self.edit(**{field:value})
         toggle(self.side,title,on,change).pack(fill="x",pady=3)
 
-    def slider(self,title,field,value,low,high,unit):
+    def slider(self,title,field,read,low,high,unit):
+        """A slider for one field. read(track) gives the value to show."""
+        value=read(self.tracks[self.selected])
         row=tk.Frame(self.side,bg=PAPER)
         row.pack(fill="x",pady=(7,0))
         label(row,title,10,LIGHT).pack(side="left")
@@ -1454,6 +1501,11 @@ class Studio(Arrangement):
             readout.config(text=f"{v:.0f} {unit}")
         def at(x):
             return round(low+(high-low)*max(0,min(1,(x-7)/max(1,rail.winfo_width()-15))))
+        def show(t):
+            nonlocal value
+            value=read(t)
+            draw(value)
+        self.live(show)
         rail.bind("<Configure>",lambda _:draw(value))
         rail.bind("<Button-1>",lambda e:(rail.focus_set(),draw(at(e.x))))
         rail.bind("<B1-Motion>",lambda e:draw(at(e.x)))

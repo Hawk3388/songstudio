@@ -1,6 +1,6 @@
 SONGSTUDIO
 
-Starte Songstudio-Setup.exe und folge dem Installationsassistenten. Danach findest du Songstudio im Startmenü. Die portable Ausgabe lässt sich direkt über Songstudio.exe starten.
+Starte Songstudio-Setup.exe und folge dem Installationsassistenten. Danach findest du Songstudio im Startmenü. Die portable Ausgabe lässt sich direkt über Songstudio.exe starten, braucht dafür aber jedes Mal einige Sekunden länger.
 
 Einstellungen und Updates
 Öffne „Einstellungen“ über „Datei“ oder mit Strg+Komma. Unter „Audiogeräte“ kannst du den Eingang und den Ausgang getrennt festlegen. Wähle zum Beispiel das USB-Mikrofon und dein Headset mit demselben Treibertyp. Songstudio merkt sich die Gerätenamen und verwendet bei fehlenden Geräten den Systemstandard. Hier wählst du WAV oder MP3 als Standardformat und kannst über „Nach Updates suchen“ die neueste Version abrufen. Mit „Update installieren“ lädst du das geprüfte Setup. Speichere offene Änderungen, wenn Songstudio danach fragt. Nach dem Update startet die installierte Version automatisch.

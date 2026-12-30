@@ -24,14 +24,12 @@ if ($FFmpegOrdner -or !(Test-Path -LiteralPath $ffmpeg)) {
 if (!(Test-Path -LiteralPath $ffmpeg) -or !(Test-Path -LiteralPath $license)) {
     throw 'Bitte den FFmpeg-Distributionsordner mit bin/ffmpeg.exe und LICENSE als -FFmpegOrdner angeben.'
 }
-& $Python -m PyInstaller --noconfirm --windowed --onefile --name Songstudio `
-    --icon "$PSScriptRoot/songstudio.ico" --version-file "$Ziel/version.txt" `
-    --add-data "$ffmpeg;ffmpeg" --add-data "$license;ffmpeg" `
-    --add-data "$PSScriptRoot/songstudio.ico;." --add-binary "$PSScriptRoot/x42/fat1.dll;x42" `
-    --add-data "$PSScriptRoot/x42/COPYING;x42" --add-data "$PSScriptRoot/medien;medien" --distpath "$Ziel/dist" `
-    --workpath "$Ziel/work" --specpath "$Ziel" "$PSScriptRoot/songstudio.py"
+$env:SONGSTUDIO_FFMPEG = [IO.Path]::GetFullPath($ffmpeg)
+$env:SONGSTUDIO_FFMPEG_LIZENZ = [IO.Path]::GetFullPath($license)
+$env:SONGSTUDIO_VERSIONSDATEI = "$Ziel/version.txt"
+& $Python -m PyInstaller --noconfirm --distpath "$Ziel/dist" --workpath "$Ziel/work" "$PSScriptRoot/Songstudio.spec"
 if ($LASTEXITCODE -ne 0) { throw 'Songstudio konnte nicht gebaut werden.' }
-Write-Output "Fertig: $Ziel/dist/Songstudio.exe"
+Write-Output "Fertig: $Ziel/dist/Songstudio und $Ziel/dist/Songstudio.exe"
 if ($Installer) {
     & $ISCC /Q "/DVersion=$version" "/DDist=$Ziel\dist" "/O$Ziel\dist" "$PSScriptRoot/Songstudio.iss"
     if ($LASTEXITCODE -ne 0) { throw 'Installer konnte nicht gebaut werden.' }

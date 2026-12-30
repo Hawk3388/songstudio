@@ -22,7 +22,8 @@ WizardSmallImageFile=medien\session.png
 WizardImageStretch=no
 WizardImageBackColor=$221C18
 OutputBaseFilename=Songstudio-Setup
-Compression=none
+Compression=lzma2/max
+SolidCompression=yes
 CloseApplications=no
 RestartApplications=no
 SetupMutex=SongstudioSetup
@@ -40,6 +41,8 @@ FinishedLabel=Du kannst direkt mit einer Aufnahme starten oder ein vorhandenes P
 Name: "desktopicon"; Description: "Verknüpfung auf dem Desktop erstellen"; Flags: unchecked
 
 [InstallDelete]
+; Parts of the previous version must not stay behind next to the new ones.
+Type: filesandordirs; Name: "{app}\_internal"
 ; Up to 0.5.5 the app was called Spurwerk. The AppId stays, so this setup replaces it.
 Type: files; Name: "{app}\Spurwerk.exe"
 Type: files; Name: "{userprograms}\Spurwerk.lnk"
@@ -50,7 +53,7 @@ Type: files; Name: "{userdesktop}\Spurwerk.lnk"
 Type: filesandordirs; Name: "{localappdata}\Songstudio\Klangspeicher"
 
 [Files]
-Source: "{#Dist}\Songstudio.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Dist}\Songstudio\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\Schnellstart.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -76,7 +79,7 @@ var
 begin
   Result := True;
   if not FileExists(ExePath) then Exit;
-  { The one-file launcher releases the executable after the editor exits. }
+  { Up to 0.8.6 a one-file launcher released the executable only after the editor had exited. }
   for Attempt := 1 to 60 do
   begin
     try
