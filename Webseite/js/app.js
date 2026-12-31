@@ -570,8 +570,8 @@
           ["Alles auswählen", "Strg+A", () => this.selectAll(), () => !this.tracks.length]],
         [["An Auswahlgrenzen teilen", "Strg+I", () => this.rangeEdit("split"), () => !this.selectedRows().length],
           ["Auf Auswahl zuschneiden", "", () => this.rangeEdit("trim"), none],
-          ["Löschen und Lücke schließen", "Entf", () => this.rangeEdit("delete"), none],
-          ["Löschen und Lücke lassen", "Strg+Alt+K", () => this.rangeEdit("gap"), none]],
+          ["Löschen", "Entf", () => this.rangeEdit("delete"), none],
+          ["Löschen und Lücke schließen", "Strg+Alt+K", () => this.rangeEdit("close"), none]],
         [["Auswahl vergrößern", "Strg+E", () => this.zoomSelection(), () => !this.region]],
       ];
       groups.forEach((group, i) => {
@@ -656,7 +656,7 @@
       if (k === "Escape" && this.paused()) { this.stopPlayback(); this.info("Gestoppt."); return true; }
       if (this.roll.row >= 0 && this.editable() && this.roll.key(e)) return true;
       if (k === " ") { this.play(); return true; }
-      if (ctrl && e.altKey && k === "k") { this.rangeEdit("gap"); return true; }
+      if (ctrl && e.altKey && k === "k") { this.rangeEdit("close"); return true; }
       if (ctrl && !e.altKey) {
         const map = { x: "cut", c: "copy", v: "paste", d: "duplicate", i: "split" };
         if (map[k] && this.roll.row < 0) { this.rangeEdit(map[k]); return true; }
@@ -884,7 +884,7 @@
       let tracks = this.tracks.slice();
       let region = this.region;
       if (action === "copy" || action === "cut") {
-        this.clipboard = M.copyRange(tracks, rows, lo, hi, action === "cut");
+        this.clipboard = M.copyRange(tracks, rows, lo, hi);
         const notes = this.clipboard.lanes.find(l => l.notes.length);
         this.noteCopy = notes ? notes.notes.map(n => [n[0] - notes.notes[0][0], n[1] - notes.notes[0][0], ...n.slice(2)]) : null;
         this.noteOrigin = notes ? [lo, lo + notes.notes[0][0]] : null;
@@ -932,16 +932,17 @@
           const t = tracks[i];
           if (action === "split") tracks[i] = M.split(t, [lo, hi]);
           else if (action === "trim") tracks[i] = M.trim(t, lo, hi);
-          else tracks[i] = M.splice(t, lo, hi, null, action === "gap" ? hi - lo : 0);
+          // Later clips stay where they are. Only "close" lets them move up.
+          else tracks[i] = M.splice(t, lo, hi, null, action === "close" ? 0 : hi - lo);
         }
-        if (action === "cut" || action === "delete") region = null;
+        if (["cut", "delete", "close"].includes(action)) region = null;
       }
       if (M.sameContent(tracks, this.tracks)) {
         this.info("An dieser Stelle gibt es nichts zu bearbeiten.");
         return;
       }
       this.placing = action === "cut" || action === "paste" ? action : null;
-      const messages = { cut: "Ausgeschnitten", paste: "Eingefügt", delete: "Gelöscht", gap: "Bereich entfernt",
+      const messages = { cut: "Ausgeschnitten", paste: "Eingefügt", delete: "Gelöscht", close: "Gelöscht und Lücke geschlossen",
         trim: "Zugeschnitten", split: "Clip geteilt", duplicate: "Auswahl dupliziert" };
       const hint = action === "cut" ? "Klicke in die Zielspur und drücke Strg+V." : "Strg+Z macht den Schritt rückgängig.";
       this.change(tracks, rows[0], { rows, region, cursor: lo, status: messages[action] + " · " + hint });

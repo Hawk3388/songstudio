@@ -230,8 +230,8 @@
   }
 
   /** Copied lanes. start and rows say where they come from. */
-  function copyRange(tracks, rows, left, right, cut = false) {
-    return { length: right - left, lanes: rows.map(i => lane(tracks[i], left, right, -left)), start: left, rows: rows.slice(), cut };
+  function copyRange(tracks, rows, left, right) {
+    return { length: right - left, lanes: rows.map(i => lane(tracks[i], left, right, -left)), start: left, rows: rows.slice() };
   }
 
   function splice(track, left, right, insert, length = 0) {
@@ -259,7 +259,7 @@
   /** Insert at one place. Where the gap is large enough, later clips stay in time. */
   function insert(track, at, source, clipboard, foreign) {
     const end = at + clipboard.length;
-    if (free(track, at, end) && (foreign || !clipboard.cut)) return splice(track, at, end, source, clipboard.length);
+    if (free(track, at, end)) return splice(track, at, end, source, clipboard.length);
     if (foreign && track.instrument) return join(track, at, source);
     return splice(track, at, at, source, clipboard.length);
   }

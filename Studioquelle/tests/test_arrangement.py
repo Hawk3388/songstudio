@@ -14,6 +14,7 @@ import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from arrangement import CLIP_INSET, ROW, RULER
+import schnitt
 from mischpult import Asset, RATE, Track, load_project, save_project
 from songstudio import Studio
 from transport import Transport
@@ -606,6 +607,33 @@ class ArrangementTests(unittest.TestCase):
         app.escape()
         click(app.x_at(beat//2),0)
         self.assertIsNotNone(app.roll)
+
+    def test_deleting_leaves_everything_behind_in_place(self):
+        app, beat, click = self.notes_app()
+        audio = app.tracks[3]
+        app.reset_project((app.tracks[0],schnitt.split(audio,(audio.offset+RATE//2,audio.offset+RATE))),None)
+        self.root.update_idletasks()
+        before = app.tracks
+        starts = lambda: [n.start//beat for n in app.tracks[0].notes]
+        def edit(action, row=0, region=(2*beat,4*beat)):
+            app.selected, app.rows, app.region = row,(row,),region
+            app.range_edit(action)
+        for action in ("delete","cut"):
+            edit(action)
+            self.assertEqual(starts(),[0,1,4,5,6,7])
+            if action == "cut":
+                # Without a new place it goes back to where it was.
+                app.range_edit("paste")
+                self.assertEqual([(n.start,n.end,n.pitch) for n in app.tracks[0].notes],
+                                 [(n.start,n.end,n.pitch) for n in before[0].notes])
+                app.undo()
+            app.undo()
+        clips = before[1].clips
+        edit("delete",1,(clips[0].offset,clips[0].end))
+        self.assertEqual(app.tracks[1].clips,clips[1:])
+        app.undo()
+        edit("close")
+        self.assertEqual(starts(),[0,1,2,3,4,5])
 
     def test_copy_first_then_add_the_track(self):
         app, beat, click = self.notes_app()

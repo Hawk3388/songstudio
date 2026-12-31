@@ -52,8 +52,8 @@ class Arrangement:
              ("Alles auswählen", "Strg+A", "a", self.select_all)),
             (("An Auswahlgrenzen teilen", "Strg+I", "i", lambda: self.range_edit("split")),
              ("Auf Auswahl zuschneiden", "Strg+T", "t", lambda: self.range_edit("trim")),
-             ("Löschen und Lücke schließen", "Entf", None, lambda: self.range_edit("delete")),
-             ("Löschen und Lücke lassen", "Strg+Alt+K", "Alt-k", lambda: self.range_edit("gap"))))
+             ("Löschen", "Entf", None, lambda: self.range_edit("delete")),
+             ("Löschen und Lücke schließen", "Strg+Alt+K", "Alt-k", lambda: self.range_edit("close"))))
         self.commands = tuple(command for group in groups for command in group)
         for group in groups:
             for title, hotkey, _, action in group:
@@ -126,7 +126,7 @@ class Arrangement:
         tracks = list(self.tracks)
         region = self.region
         if action in ("copy", "cut"):
-            self.clipboard = schnitt.copy_range(tracks, rows, lo, hi, action=="cut")
+            self.clipboard = schnitt.copy_range(tracks, rows, lo, hi)
             notes = next((t.notes for t in self.clipboard.lanes if t.notes), ())
             self.note_copy = tuple(n.shift(-notes[0].start) for n in notes)
             self.note_origin = (lo, lo+notes[0].start) if notes else None
@@ -167,16 +167,16 @@ class Arrangement:
                 elif action == "trim":
                     tracks[i] = track.with_clips(schnitt.section(track.clips, lo, hi))
                 else:
-                    gap = hi-lo if action == "gap" else 0
-                    tracks[i] = schnitt.splice(track, lo, hi, length=gap)
-            if action in ("cut", "delete"):
+                    # Later clips stay where they are. Only "close" lets them move up.
+                    tracks[i] = schnitt.splice(track, lo, hi, length=0 if action == "close" else hi-lo)
+            if action in ("cut", "delete", "close"):
                 region = None
         if tuple(tracks) == self.tracks:
             self.info("An dieser Stelle gibt es nichts zu bearbeiten.")
             return
         self.placing = action if action in ("cut", "paste") else None
         self.change(tracks, rows[0], location=(rows, region, lo))
-        messages = dict(cut="Ausgeschnitten", paste="Eingefügt", delete="Gelöscht", gap="Bereich entfernt",
+        messages = dict(cut="Ausgeschnitten", paste="Eingefügt", delete="Gelöscht", close="Gelöscht und Lücke geschlossen",
                         trim="Zugeschnitten", split="Clip geteilt", duplicate="Auswahl dupliziert")
         hint = "Klicke in die Zielspur und drücke Strg+V." if action == "cut" else "Strg+Z macht den Schritt rückgängig."
         self.info(messages[action] + " · " + hint)

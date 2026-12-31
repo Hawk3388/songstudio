@@ -638,7 +638,7 @@
       this.app.noteCopy = chosen.map(n => [n[0] - first, n[1] - first, ...n.slice(2)]);
       // The overview pastes the same phrase as a section of a note track.
       const copy = this.app.noteCopy, length = Math.max(...copy.map(n => n[1]));
-      this.app.clipboard = { length, lanes: [M.withContent(this.track(), [], copy)], start: first, rows: [this.row], cut: false };
+      this.app.clipboard = { length, lanes: [M.withContent(this.track(), [], copy)], start: first, rows: [this.row] };
       this.app.copied = this.app.noteOrigin = null;
       this.pasteAtHead = false;
       this.say(`${chosen.length} ${chosen.length === 1 ? "Note" : "Noten"} kopiert · Strg+V fügt an der Maus ein, auch in einer anderen Notenspur.`);

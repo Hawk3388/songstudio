@@ -23,12 +23,11 @@ class Clipboard:
     lanes: tuple
     start: int | None = None
     rows: tuple = ()
-    cut: bool = False
 
 
-def copy_range(tracks, rows, left, right, cut=False):
+def copy_range(tracks, rows, left, right):
     return Clipboard(right-left, tuple(tracks[i].with_clips(section(tracks[i].clips, left, right, -left))
-                                       for i in rows), left, tuple(rows), cut)
+                                       for i in rows), left, tuple(rows))
 
 
 def splice(track, left, right, insert=(), length=0):
@@ -41,7 +40,7 @@ def splice(track, left, right, insert=(), length=0):
 def insert(track, at, source, clipboard, foreign):
     """Insert at one place. Where the gap is large enough, later clips stay in time."""
     end = at+clipboard.length
-    if free(track, at, end) and (foreign or not clipboard.cut):
+    if free(track, at, end):
         return splice(track, at, end, source.clips, clipboard.length)
     if foreign and track.instrument:
         # Notes from another track join the ones that are already there.

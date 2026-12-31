@@ -16,6 +16,8 @@ Lade **Songstudio-Setup.exe** für Windows x64 herunter. Der Installer richtet S
 
 Markiere einen Bereich, kopiere ihn mit **Strg+C**, klicke an die Zielstelle und füge ihn mit **Strg+V** ein. Ohne neue Zielstelle setzt Songstudio die Kopie direkt hinter das Original. Ein Klick unter die letzte Spur fügt auf einer neuen Spur ein. Noten und Aufnahmen bleiben immer auf getrennten Spuren.
 
+**Entf** löscht die Auswahl, **Strg+X** schneidet sie aus. Alles dahinter bleibt an seinem Platz. Soll es nachrücken, nimm **Strg+Alt+K** oder **Bearbeiten → Löschen und Lücke schließen**.
+
 So kommt ein Teil auf eine andere Spur, zum Beispiel vom Klavier aufs E-Piano:
 
 - **Ziehen:** Ziehe den Clip am Namen auf die andere Spur. Einen markierten Teil kannst du überall anfassen und nach oben oder unten ziehen. Mit gedrückter **Strg**-Taste entsteht eine Kopie. Unter der letzten Spur entsteht eine neue. Ein gestrichelter Rahmen zeigt vorher, wo die Clips landen.
@@ -95,7 +97,7 @@ Klicke oben auf den Clipnamen zum Markieren oder links auf den Spurnamen für al
 
 **Natürlich** korrigiert die Mitte gesungener Töne. Bei kurzen Silben, Glissandi und unsicherer Tonhöhe greift es weniger ein. Ohne Melodievorlage hilft die Begleitung bei der Notenwahl. Bei Notenspuren nutzt Songstudio direkt die eingezeichneten Noten: Sie bestimmen die Tonart, und Auto-Tune kennt an jeder Stelle den gespielten Akkord. Kick, Clap, Hi-Hat und Crash zählen dabei nicht mit. Änderst du die Noten, passt sich Auto-Tune an. Sauber gesungene Töne bleiben auch dann erhalten, wenn in der Begleitung eine Nachbarnote dominiert. **Pop** zieht stärker nach. **Hart** bei 100 % bleibt für einen bewusst deutlich hörbaren Effekt verfügbar.
 
-Unter **Effekte** kannst du Stereo-Hall und Chor unabhängig dosieren oder **Breiter Refrain** auswählen. Die vier leicht versetzten Begleitstimmen folgen der Hauptstimme im Unisono. Die Einstellungen gelten für die gesamte Spur. Für einzelne Abschnitte kannst du mit Strg+D eine Auswahl auf eine eigene Spur kopieren und sie im Original mit Strg+Alt+K durch Stille ersetzen.
+Unter **Effekte** kannst du Stereo-Hall und Chor unabhängig dosieren oder **Breiter Refrain** auswählen. Die vier leicht versetzten Begleitstimmen folgen der Hauptstimme im Unisono. Die Einstellungen gelten für die gesamte Spur. Für einzelne Abschnitte kannst du mit Strg+D eine Auswahl auf eine eigene Spur kopieren und sie im Original mit Entf löschen.
 
 ## Aus dem Quellcode starten
 
