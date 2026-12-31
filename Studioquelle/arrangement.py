@@ -26,6 +26,9 @@ class Arrangement:
     def init_arrangement(self):
         self.region = None
         self.rows = ()
+        # Single parts on any tracks, marked with Ctrl: (rows, region, parts). The region then
+        # spans all of them. It only counts as long as rows and region are still the same.
+        self.picked = None
         self.clipboard = None
         # The rows and range last copied or pasted. Pasting again continues behind them.
         self.copied = None
@@ -36,8 +39,15 @@ class Arrangement:
         self.view_start = 0
         self.view_span = None
         self.play_end = self.play_range = self.tap = None
-        # A marked part under the pressed mouse. Pulled up or down, it moves to another track.
+        # The selection under the pressed mouse. Pulled up or down, it moves to another track.
         self.marked = None
+        # The selection before a press with Ctrl, and the clip under the mouse.
+        self.pick = None
+        # While clips are dragged: the edges they lock to. The whole view keeps its scale.
+        self.edges = self.edge = self.edge_job = None
+        self.whole = False
+        # Where the context menu was opened. Its paste goes there.
+        self.spot = None
         self.drag = None
         self.clip_edges = ()
         self.row_tops = (RULER,)
@@ -94,9 +104,15 @@ class Arrangement:
             self.selected, self.rows, self.region, self.named = i,(i,),None,i
             self.inspector()
             self.draw()
-        elif not (i in self.selected_rows() and self.region and self.region[0] <= self.frame_at(x) < self.region[1]):
-            self.selected, self.rows = i,(i,)
-            self.cursor, self.region, self.named = self.selection_frame(x,i),None,None
+        elif self.contains(i,self.frame_at(x)):
+            self.spot = i,self.selection_frame(x,i)
+        else:
+            self.selected, self.rows, self.named, self.picked = i,(i,),None,None
+            self.cursor, self.region = self.selection_frame(x,i),None
+            self.spot = i,self.cursor
+            _,clip = self.clip_at(i,self.frame_at(x))
+            if clip:
+                self.mark_clip(i,clip.offset,clip.end)
             self.inspector()
             self.draw()
         menu.tk_popup(event.x_root,event.y_root)
@@ -104,9 +120,31 @@ class Arrangement:
     def selected_rows(self):
         return self.rows or ((self.selected,) if self.selected >= 0 else ())
 
+    def selection(self):
+        """The marked parts: (row, start, end)."""
+        if not self.region:
+            return ()
+        if self.picked and self.picked[:2] == (self.rows,self.region):
+            return self.picked[2]
+        return tuple((row,*self.region) for row in self.selected_rows())
+
+    def location(self, parts, cursor=None):
+        """Rows, region, start point and parts of a selection, as change() takes them."""
+        rows, region = schnitt.rows_of(parts), schnitt.hull(parts)
+        return rows, region, region[0] if cursor is None else cursor, (rows,region,tuple(parts))
+
+    def choose(self, parts):
+        if parts:
+            self.rows, self.region, self.cursor, self.picked = self.location(parts)
+        else:
+            self.rows, self.region, self.picked = (self.selected,) if self.selected >= 0 else (),None,None
+
+    def contains(self, row, frame):
+        return any(r == row and lo <= frame < hi for r,lo,hi in self.selection())
+
     def select_all(self):
         if self.tracks and self.editable():
-            self.rows = tuple(range(len(self.tracks)))
+            self.rows, self.picked, self.spot = tuple(range(len(self.tracks))),None,None
             self.region = (0, self.duration()) if self.duration() else None
             self.cursor = 0
             self.draw()
@@ -114,23 +152,23 @@ class Arrangement:
     def range_edit(self, action):
         if not self.editable():
             return
-        rows = self.selected_rows()
+        spot, self.spot = self.spot, None
+        rows, parts = self.selected_rows(), self.selection()
         if action == "paste" and not self.clipboard:
             self.info("Markiere zuerst einen Bereich und kopiere ihn mit Strg+C.")
             return
-        if action not in ("paste", "split") and (not self.region or not rows):
+        if action not in ("paste", "split") and not parts:
             self.info("Klicke auf einen Clipnamen oder ziehe in der Spur, um etwas zu markieren.")
             return
-        lo, hi = self.region or (self.cursor, self.cursor)
-        wanted = rows
         tracks = list(self.tracks)
-        region = self.region
+        cursor = self.region[0] if self.region else self.cursor
+        message = ""
         if action in ("copy", "cut"):
-            self.clipboard = schnitt.copy_range(tracks, rows, lo, hi)
+            self.clipboard = schnitt.grab(tracks, parts)
             notes = next((t.notes for t in self.clipboard.lanes if t.notes), ())
             self.note_copy = tuple(n.shift(-notes[0].start) for n in notes)
-            self.note_origin = (lo, lo+notes[0].start) if notes else None
-            self.copied = (rows, region) if action == "copy" else None
+            self.note_origin = (cursor, cursor+notes[0].start) if notes else None
+            self.copied = parts if action == "copy" else None
             self.named = None
             if action == "copy":
                 self.placing = "copy"
@@ -138,52 +176,56 @@ class Arrangement:
                 self.info("Kopiert · Klicke in die Zielspur und drücke Strg+V · Ein Klick auf den Spurnamen behält die Zeit bei.")
                 return
         if action == "paste":
-            if self.copied == (rows, region):
-                lo = hi
-            elif self.clipboard.start is not None and self.named is not None and rows == (self.named,):
-                lo = hi = self.clipboard.start
-            elif lo == hi:
-                lo = hi = self.in_time(lo)
-            try:
-                tracks, rows = schnitt.paste(tracks, rows, lo, hi, self.clipboard)
-            except ValueError as exc:
-                self.info(str(exc))
-                return
-            region = (lo, lo+self.clipboard.length)
-            self.copied = (rows, region)
-            self.named = None
+            behind = bool(parts) and self.copied == parts
+            left, right = self.region or (self.cursor, self.cursor)
+            if behind:
+                left = right
+            elif spot:
+                rows, left = (spot[0],), self.in_time(spot[1])
+                right = left
+            elif self.named is not None and rows == (self.named,):
+                left = right = self.clipboard.start
+            elif left == right:
+                left = right = self.in_time(left)
+            tracks, parts = schnitt.paste(tracks, rows, left, right, self.clipboard, behind)
+            cursor = schnitt.hull(parts)[0]
+            self.copied, self.named = parts, None
+            if rows and rows[0] not in schnitt.rows_of(parts):
+                message = "Noten und Aufnahmen brauchen eigene Spuren · Unten auf einer neuen Spur eingefügt."
+            elif cursor != left:
+                message = "Eingefügt · Weil dort kein Platz war, in der nächsten Lücke."
         elif action == "duplicate":
             first = len(tracks)
-            for i in rows:
-                original = tracks[i]
-                duplicate = original.with_clips(schnitt.section(original.clips, lo, hi))
-                tracks.append(replace(duplicate,name=original.name+" (Kopie)",solo=False))
-            rows = tuple(range(first, len(tracks)))
+            rows = schnitt.rows_of(parts)
+            lanes = schnitt.grab(tracks, parts)
+            for row, lane in zip(rows, lanes.lanes):
+                copy = lane.with_clips(replace(c,offset=c.offset+lanes.start) for c in lane.clips)
+                tracks.append(replace(copy,name=tracks[row].name+" (Kopie)",solo=False))
+            parts = tuple((first+rows.index(row),lo,hi) for row,lo,hi in parts)
+        elif action == "split":
+            for row in rows:
+                cuts = [at for r,lo,hi in parts if r == row for at in (lo,hi)] or [self.cursor]
+                tracks[row] = schnitt.split(tracks[row], cuts)
+        elif action == "trim":
+            for row in schnitt.rows_of(parts):
+                tracks[row] = tracks[row].with_clips(clip for r,lo,hi in parts if r == row
+                                                     for clip in schnitt.section(tracks[row].clips,lo,hi))
         else:
-            for i in rows:
-                track = tracks[i]
-                if action == "split":
-                    tracks[i] = schnitt.split(track, (lo, hi))
-                elif action == "trim":
-                    tracks[i] = track.with_clips(schnitt.section(track.clips, lo, hi))
-                else:
-                    # Later clips stay where they are. Only "close" lets them move up.
-                    tracks[i] = schnitt.splice(track, lo, hi, length=0 if action == "close" else hi-lo)
-            if action in ("cut", "delete", "close"):
-                region = None
+            # Later clips stay where they are. Only "close" lets them move up.
+            tracks = schnitt.clear(tracks, parts, action == "close")
+            parts = ()
         if tuple(tracks) == self.tracks:
             self.info("An dieser Stelle gibt es nichts zu bearbeiten.")
             return
         self.placing = action if action in ("cut", "paste") else None
-        self.change(tracks, rows[0], location=(rows, region, lo))
+        location = self.location(parts,cursor) if parts else (rows,None,cursor)
+        self.change(tracks, location[0][0], location=location)
         messages = dict(cut="Ausgeschnitten", paste="Eingefügt", delete="Gelöscht", close="Gelöscht und Lücke geschlossen",
                         trim="Zugeschnitten", split="Clip geteilt", duplicate="Auswahl dupliziert")
         hint = "Klicke in die Zielspur und drücke Strg+V." if action == "cut" else "Strg+Z macht den Schritt rückgängig."
-        self.info(messages[action] + " · " + hint)
-        if action == "paste" and wanted and wanted[0] not in rows:
-            self.info("Noten und Aufnahmen brauchen eigene Spuren · Unten auf einer neuen Spur eingefügt.")
+        self.info(message or messages[action] + " · " + hint)
         if action in ("paste", "duplicate"):
-            self.reveal_row(rows[0])
+            self.reveal_row(location[0][0])
 
     def in_time(self, frame):
         """Copied notes keep their place in the beat when put near a click."""
@@ -207,7 +249,7 @@ class Arrangement:
     def nudge(self, direction, extend):
         if not self.editable() or not self.tracks:
             return "break"
-        self.named = None
+        self.named = self.spot = None
         step = max(1, round(1/self.geometry()[1]))
         if extend:
             lo,hi = self.region or (self.cursor,self.cursor)
@@ -242,8 +284,9 @@ class Arrangement:
 
     def full_span(self):
         extent = max(self.duration(), self.cursor, self.region[1] if self.region else 0)
-        if self.transport.mode=="record" and self.view_span is not None:
-            extent = max(extent,self.view_start+self.view_span)
+        if self.view_span is not None and (self.transport.mode=="record" or self.drag and self.drag[0]=="move"):
+            # Clips can be dragged beyond the end.
+            extent = max(extent,self.view_start+self.view_span*1.1)
         return max(RATE if self.duration() else 15*RATE, math.ceil(extent*1.03))
 
     def span(self):
@@ -329,17 +372,16 @@ class Arrangement:
         c = self.board
         c.delete("selection")
         self.curve_soon()
-        rows = self.selected_rows()
         if not self.region:
             self.range_label.config(text="")
             return
         lo,hi = self.region
         value = (f"{lo} – {hi} smp" if hi-lo<RATE*.001 else timestamp(lo)+" – "+timestamp(hi))
         self.range_label.config(text=value+"   ·   "+timestamp(hi-lo))
-        x1,x2 = max(LEFT,self.x_at(lo)), min(c.winfo_width(),self.x_at(hi))
-        if x2 <= x1:
-            return
-        for i in rows:
+        for i, lo, hi in self.selection():
+            x1,x2 = max(LEFT,self.x_at(lo)), min(c.winfo_width(),self.x_at(hi))
+            if x2 <= x1:
+                continue
             y = self.row_tops[i]
             top, bottom = y+CLIP_INSET, self.row_tops[i+1]-CLIP_INSET
             c.create_rectangle(x1,top,x2,bottom,fill="#273848",outline="",tags="selection")
@@ -510,7 +552,7 @@ class Arrangement:
         if not self.editable():
             return
         self.board.focus_set()
-        self.drag = self.tap = self.named = self.marked = None
+        self.drag = self.tap = self.named = self.marked = self.pick = self.spot = self.edges = None
         self.grab = event.x, event.y
         i = self.row_at(event.y)
         frame = self.frame_at(event.x)
@@ -528,6 +570,7 @@ class Arrangement:
             return
         old_rows = self.selected_rows()
         old = self.selected
+        before = self.selection()
         self.selected = i
         t = self.tracks[i]
         dy = self.board.canvasy(event.y)-self.row_tops[i]
@@ -552,8 +595,16 @@ class Arrangement:
                     else:
                         self.edit(solo=not t.solo)
                     return
+            if event.state & 4 and not event.state & 1 and t.clips:
+                # Ctrl adds all clips of the track or takes them out.
+                self.rows = old_rows
+                self.pick = before, tuple((i,clip.offset,clip.end) for clip in t.clips)
+                self.drag = ("move", i, None, self.view_start)
+                if old != i:
+                    self.inspector_soon()
+                return
             clips = [clip for row in self.rows for clip in self.tracks[row].clips]
-            self.region = None
+            self.region = self.picked = None
             if len(self.rows) == 1:
                 self.named = i
                 if self.placing:
@@ -561,21 +612,30 @@ class Arrangement:
             if clips:
                 self.cursor = min(clip.offset for clip in clips)
                 self.region = (self.cursor, max(clip.end for clip in clips))
-                if len(self.rows) == 1:
-                    self.drag = ("lane", i, event.x, self.geometry()[1])
+                self.drag = ("move", i, None, self.view_start)
+        elif event.state & 4 and not event.state & 1:
+            # Ctrl adds a clip to the selection or takes it out, on release. Dragging the name
+            # copies, dragging anywhere else adds a range.
+            _,clip = self.clip_at(i, frame)
+            self.pick = before, ((i,clip.offset,clip.end),) if clip else ()
+            self.drag = (("move", i, None, self.view_start) if clip and CLIP_INSET <= dy < HEADER_BOTTOM else
+                         ("range", i, self.selection_frame(event.x,i), self.span()))
+            if old != i:
+                self.inspector_soon()
+            return
         else:
-            if self.region and i in old_rows and self.region[0] <= frame < self.region[1] and not event.state & 1:
-                self.marked = old_rows, self.region, frame
-            j,clip = self.clip_at(i, frame)
+            inside = self.contains(i, frame) and not event.state & 1
+            if inside:
+                self.marked = before
+            _,clip = self.clip_at(i, frame)
             if clip and CLIP_INSET <= dy < HEADER_BOTTOM and not event.state & 1:
-                if self.region and i in old_rows and self.region[0] <= frame < self.region[1] and self.region != (clip.offset,clip.end):
-                    # The marked part can be dragged. A plain click marks the whole clip.
-                    self.drag = ("part", i, frame, (clip.offset,clip.end))
-                    self.rows = old_rows
-                else:
-                    self.mark_clip(i, clip.offset, clip.end)
-                    self.drag = ("clip", i, j, frame)
-                self.info("Clip markiert · Ziehen verschiebt ihn, auch auf eine andere Spur · Mit Strg entsteht eine Kopie."
+                # What is marked can be dragged together. A plain click marks only this clip.
+                part = (i,clip.offset,clip.end)
+                several = inside and before != (part,)
+                if not several:
+                    self.mark_clip(*part)
+                self.drag = ("move", i, part if several else None, self.view_start)
+                self.info("Clip markiert · Ziehen verschiebt ihn, auch auf eine andere Spur · Strg+Klick markiert weitere."
                           if not self.placing else "Clip markiert · Strg+V ersetzt ihn · Klicke daneben, um dort einzufügen.")
             elif self.opens_roll(i, frame) and not event.state & 1:
                 # A plain click opens the notes on release. Dragging marks a range as on any track.
@@ -614,9 +674,7 @@ class Arrangement:
         t = self.tracks[row]
         if not t.instrument or t.clips and self.clip_at(row,frame)[1] is None:
             return False
-        fresh = (self.placing == "paste" and self.region and row in self.selected_rows()
-                 and self.region[0] <= frame < self.region[1])
-        return not self.placing or bool(fresh)
+        return not self.placing or self.placing == "paste" and self.contains(row,frame)
 
     def opens_label(self, row, x, dy):
         """The words on an empty note track always open it."""
@@ -624,154 +682,206 @@ class Arrangement:
         return bool(t.instrument) and not t.clips and LEFT <= x < LEFT+150 and dy < HEADER_BOTTOM
 
     def mark_clip(self, row, start, end):
-        self.rows, self.region, self.cursor = (row,), (start,end), start
+        self.rows, self.region, self.cursor, self.picked = (row,), (start,end), start, None
 
     def update_range(self, row1, row2, start, end):
         self.rows = tuple(range(min(row1,row2), max(row1,row2)+1))
         self.region = tuple(sorted((start,end))) if start!=end else None
         self.cursor = min(start,end)
+        self.picked = None
 
     def move(self, event):
         if not self.drag:
             return
-        if self.marked and self.drag[0] == "range":
-            dx, dy = abs(event.x-self.grab[0]), abs(event.y-self.grab[1])
-            if max(dx,dy) < 4:
-                return
-            if dy > dx:
-                self.rows, self.region, frame = self.marked
-                self.cursor, self.tap = self.region[0], None
-                self.drag = ("part", self.drag[1], frame, self.region)
+        far = max(abs(event.x-self.grab[0]),abs(event.y-self.grab[1])) >= 4
+        if (self.pick or self.marked and self.drag[0] == "range") and not far:
+            return
+        if self.pick and self.drag[0] == "move":
+            before, parts = self.pick
+            self.pick = None
+            if not all(schnitt.holds(before,part) for part in parts):
+                self.choose(parts)
+        elif self.marked and self.drag[0] == "range":
+            if abs(event.y-self.grab[1]) > abs(event.x-self.grab[0]):
+                self.choose(self.marked)
+                self.tap = None
+                self.drag = ("move", self.drag[1], None, self.view_start)
                 self.range_overlay()
             self.marked = None
         if self.tap:
             if max(abs(event.x-self.tap[0]),abs(event.y-self.tap[1])) < 4:
                 return
             self.tap = None
-        kind, i, anchor, initial = self.drag
-        if kind != "range" and (event.y > self.board.winfo_height()-6 or event.y < 6):
-            # At the edge the tracks scroll along.
-            self.board.yview_scroll(1 if event.y > 6 else -1,"units")
-        if kind == "lane":
+        kind, i, anchor, _ = self.drag
+        width = self.board.winfo_width()
+        if kind == "move":
+            if self.edges is None:
+                self.lift()
+            if event.y > self.board.winfo_height()-6 or event.y < 6:
+                # At the edge the tracks scroll along.
+                self.board.yview_scroll(1 if event.y > 6 else -1,"units")
+        if event.x >= width-1 or event.x < LEFT <= self.grab[0]:
+            # The view moves along steadily, also while the mouse rests there.
+            self.edge = event
+            if self.edge_job is None:
+                self.edge_job = self.root.after(40,self.go_on)
+        elif self.edge_job is not None:
+            self.root.after_cancel(self.edge_job)
+            self.edge_job = None
+        if kind == "move":
             self.show_drop(event)
             return
-        if event.x < LEFT or event.x >= self.board.winfo_width()-1:
-            self.scroll_time("scroll", -1 if event.x < LEFT else 1, "units")
-        x = max(LEFT,min(self.board.winfo_width()-1,event.x))
-        frame = self.frame_at(x)
-        if kind == "range":
-            row = max(0,min(self.row_at(event.y),len(self.tracks)-1))
-            self.update_range(i,row,anchor,self.selection_frame(x,i))
-            self.range_overlay()
-            self.mark_cursor()
-            if not self.tracks[i].instrument:
-                self.snap_guide(x)
-        else:
-            self.show_drop(event)
+        x = max(LEFT,min(width-1,event.x))
+        row = max(0,min(self.row_at(event.y),len(self.tracks)-1))
+        self.update_range(i,row,anchor,self.selection_frame(x,i))
+        if self.pick:
+            self.choose(schnitt.add(self.pick[0],self.selection()))
+        self.range_overlay()
+        self.mark_cursor()
+        if not self.tracks[i].instrument:
+            self.snap_guide(x)
+
+    def go_on(self):
+        self.root.after_cancel(self.edge_job)
+        self.edge_job = None
+        if self.drag:
+            self.set_view(self.view_start+(-1 if self.edge.x < LEFT else 1)*self.span()*.016,self.span())
+            self.move(self.edge)
+
+    def lift(self):
+        """Clips begin to move. In the whole view the scale stays until they are dropped."""
+        rest = schnitt.clear(self.tracks,self.selection())
+        self.edges = tuple(sorted({edge for t in rest for clip in t.clips for edge in (clip.offset,clip.end)}))
+        if self.view_span is None:
+            self.view_span, self.whole = self.span(), True
+
+    def let_go(self):
+        """The mouse is done, whether something has moved or not."""
+        self.drag = self.pick = self.marked = self.edges = None
+        if self.edge_job is not None:
+            self.root.after_cancel(self.edge_job)
+            self.edge_job = None
+        self.board.delete("move")
+        if self.whole:
+            self.whole = False
+            self.fit_project()
 
     def dropped(self, event):
-        """Where the dragged clips land: (start, rows down, copy)."""
-        kind, i, anchor, initial = self.drag
+        """Where the dragged clips are heading: (start, rows down, copy)."""
+        _, i, _, view = self.drag
         lo, hi = self.region
         rows = self.selected_rows()
+        px = self.geometry()[1]
         down = max(-rows[0], max(0,min(self.row_at(event.y),len(self.tracks)))-i)
         copy = bool(event.state & 4)
-        x = event.x if kind == "lane" else max(LEFT,min(self.board.winfo_width()-1,event.x))
-        if kind == "lane":
-            delta = round((x-anchor)/initial)
-        else:
-            delta = self.frame_at(x)-(initial if kind == "clip" else anchor)
-        if down and self.snap_enabled.get() and abs(delta)*self.geometry()[1] <= SNAP_PIXELS:
-            # Straight up or down keeps the time.
-            return lo, down, copy
-        lanes = [self.tracks[row] for row in rows]
-        if all(t.instrument for t in lanes):
-            return lo+self.on_beat(delta,lo,lanes[0].bpm), down, copy
-        at = max(0,lo+delta)
-        if down or copy:
-            for edge, start in ((self.snap_edge(self.x_at(at)),0), (self.snap_edge(self.x_at(at+hi-lo)),hi-lo)):
-                if edge is not None and edge >= start:
-                    return edge-start, down, copy
-        return at, down, copy
+        x = event.x if self.grab[0] < LEFT else max(LEFT,min(self.board.winfo_width()-1,event.x))
+        delta = round((x-self.grab[0])/px+self.view_start-view)
+        if self.snap_enabled.get():
+            if down and abs(delta)*px <= SNAP_PIXELS:
+                # Straight up or down keeps the time.
+                return lo, down, copy
+            notes = next((self.tracks[row] for row in rows if self.tracks[row].instrument),None)
+            if notes:
+                return lo+self.on_beat(delta,lo,notes.bpm), down, copy
+            at = lo+delta
+            near = min((edge-side for edge in self.edges or () for side in (0,hi-lo)),key=lambda a:abs(a-at),default=at)
+            if near >= 0 and abs(near-at)*px <= SNAP_PIXELS:
+                return near, down, copy
+        return max(0,lo+delta), down, copy
 
     def show_drop(self, event):
-        lo, hi = self.region
-        kind, _, index, _ = self.drag
         at, down, copy = self.dropped(event)
-        if kind == "clip" and not down and not copy:
-            row = self.selected
-            at = schnitt.move_clip(self.tracks[row],index,at).clips[index].offset
-        c = self.board
+        c, count = self.board, len(self.tracks)
         c.delete("move")
-        count = len(self.tracks)
-        for row in self.selected_rows():
-            row = min(row+down,count)
-            top = self.row_tops[row]
+        parts = self.selection()
+        try:
+            _, places = schnitt.move(self.tracks,parts,at,down,copy)
+        except ValueError as exc:
+            self.info(str(exc))
+            return
+        for row, lo, hi in places:
+            # Rows behind the last track become new ones.
+            top = self.row_tops[row] if row <= count else self.row_tops[-1]+(row-count)*ROW
             bottom = self.row_tops[row+1] if row < count else top+ROW
-            a, b = max(LEFT,self.x_at(at)), min(c.winfo_width(),self.x_at(at+hi-lo))
+            a, b = max(LEFT,self.x_at(lo)), min(c.winfo_width(),self.x_at(hi))
             if b > a:
                 c.create_rectangle(a,top+CLIP_INSET,b,bottom-CLIP_INSET,outline=ACCENT,width=2,dash=(4,3),tags="move")
-            if self.x_at(at) >= LEFT:
+            if self.x_at(lo) >= LEFT:
                 c.create_line(a,top,a,bottom,fill=ACCENT,width=2,tags="move")
-        place = ("" if not down else "Neue Spur  ·  " if self.drag[1]+down >= count else
-                 f"„{self.tracks[self.drag[1]+down].name}“  ·  ")
-        self.info(f"{'Kopie' if copy else 'Verschieben'}  ·  {place}Beginn  {timestamp(at)}"
+        row = self.drag[1]+down
+        place = "" if not down else "Neue Spur  ·  " if row >= count else f"„{self.tracks[row].name}“  ·  "
+        self.info(f"{'Kopie' if copy else 'Verschieben'}  ·  {place}Beginn  {timestamp(schnitt.hull(places)[0])}"
                   + ("" if copy else "  ·  Strg halten kopiert"))
 
     def release(self, event):
         if not self.drag:
             return
-        kind, i = self.drag[:2]
+        kind, i, part, _ = self.drag
         if self.tap:
             frame, self.tap = self.tap[2], None
             self.open_roll(i,frame,True)
             return
-        if kind == "range":
+        x, y = self.grab
+        if self.pick and max(abs(event.x-x),abs(event.y-y)) < 4:
+            before, parts = self.pick
+            self.let_go()
+            if parts:
+                if all(schnitt.holds(before,part) for part in parts):
+                    for part in parts:
+                        before = schnitt.remove(before,part)
+                    self.choose(before)
+                else:
+                    self.choose(schnitt.add(before,parts))
+                count = len(self.selection())
+                self.info(f"{count} {'Teil' if count == 1 else 'Teile'} markiert · Am Namen ziehen verschiebt alles zusammen · Strg+C kopiert, Entf löscht."
+                          if count else "Nichts mehr markiert.")
+            self.draw()
+        elif kind == "range":
             self.move(event)
             old_span = self.span()
-            self.drag = None
+            self.let_go()
             if self.transport.mode == "play" and not self.region and not self.placing:
                 self.info("Startpunkt gesetzt · P oder Leertaste setzt an der pausierten Stelle fort · Stopp springt hierher."
                           if self.paused else "Startpunkt gesetzt · Die Wiedergabe läuft weiter · Ein Klick oben in die Zeitleiste springt direkt dorthin.")
             if self.span() != old_span:
                 self.draw()
         else:
-            x, y = self.grab
             if abs(event.x-x) >= 3 or abs(event.y-y) >= 6 and self.row_at(event.y) != i:
                 self.drop_clips(event)
-            elif kind == "part":
-                self.mark_clip(i, *self.drag[3])
+            elif part:
+                self.mark_clip(*part)
                 self.draw()
-        self.drag = None
-        self.board.delete("move")
+            self.let_go()
 
     def drop_clips(self, event):
-        kind, i, index, _ = self.drag
-        lo, hi = self.region
-        rows = self.selected_rows()
+        if self.pick:
+            self.move(event)
+        if self.edges is None:
+            self.lift()
+        parts = self.selection()
         at, down, copy = self.dropped(event)
+        if (at,down) == (self.region[0],0):
+            return
         try:
-            if kind == "clip" and not down and not copy:
-                moved = schnitt.move_clip(self.tracks[i],index,at)
-                at = moved.clips[index].offset
-                tracks = [*self.tracks[:i],moved,*self.tracks[i+1:]]
-            elif (at,down) == (lo,0):
-                tracks = self.tracks
-            else:
-                tracks, rows = schnitt.drop(self.tracks,rows,lo,hi,at,down,copy)
+            tracks, places = schnitt.move(self.tracks,parts,at,down,copy)
         except ValueError as exc:
             self.info(str(exc))
             return
-        if tuple(tracks) == self.tracks:
+        if places == parts:
             return
         self.placing = None
-        self.change(tracks,rows[0],location=(rows,(at,at+hi-lo),at))
+        location = self.location(places)
+        self.change(tracks,location[0][0],location=location)
         self.info(("Kopiert" if copy else "Verschoben")+" · Strg+Z macht den Schritt rückgängig.")
 
     def double_click(self, event):
         if not self.editable():
             return
-        self.drag = None
+        if event.state & 4:
+            # Two quick clicks with Ctrl are two clicks.
+            self.press(event)
+            return
+        self.let_go()
         i = self.row_at(event.y)
         if not 0 <= i < len(self.tracks):
             return
@@ -785,9 +895,8 @@ class Arrangement:
             return
         _,clip = self.clip_at(i,self.frame_at(event.x))
         if clip:
-            self.selected, self.rows = i,(i,)
-            self.region = (clip.offset,clip.end)
-            self.cursor = clip.offset
+            self.selected = i
+            self.mark_clip(i,clip.offset,clip.end)
             self.inspector_soon()
             self.draw()
 

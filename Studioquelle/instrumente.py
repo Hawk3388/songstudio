@@ -61,28 +61,27 @@ class Note:
 
 
 def finest_grid(notes, beat):
-    """The coarsest grid from 1/8 on that holds every note, its start as well as its end."""
+    """The coarsest grid from 1/8 on that shows every note, its start as well as its end."""
     # Cutting can leave slivers of a note. They say nothing about the grid.
     spans = [(n.start/beat, n.end/beat) for n in notes if n.end-n.start >= .04*beat]
     if not spans:
         return "1/8"
-    def on(at, steps, slack):
+    def on(at, steps, slack=.015):
         return abs(at-round(at*steps)/steps) < slack
     shortest = min(b-a for a, b in spans)
-    # A note played a little short still belongs to its grid.
     fine = next((steps for steps in (2,4) if shortest*steps >= .6), 8)
-    starts = [a for a, _ in spans if on(a,8,.015) or on(a,3,.015)]
+    starts = [a for a, _ in spans if on(a,8) or on(a,3)]
+    ends = [b for _, b in spans]
     if 2*len(starts) < len(spans):
-        # Freely moved clips lie on no grid. Then the length of the shortest note decides.
-        starts = []
-    # An end counts only right on a line. Other ends are just a matter of playing.
-    points = starts+[b for _, b in spans if starts and (on(b,8,.004) or on(b,3,.004))]
-    straight = [p for p in points if on(p,8,.015) and not on(p,1,.015)]
-    if shortest*3 >= .6 and sum(not on(p,8,.015) for p in points) > len(straight):
+        # Freely moved clips lie on no grid. Then only the lengths count.
+        starts, ends = [], [b-a for a, b in spans]
+    points = starts+[b for b in ends if starts and (on(b,8,.004) or on(b,3,.004))]
+    if shortest*3 >= .6 and sum(not on(p,8) for p in points) > sum(on(p,8) and not on(p,1) for p in points):
         return "Triolen"
-    for steps in (2,4,8):
-        if steps >= fine and all(on(p,steps,.015) for p in straight):
-            return {2:"1/8", 4:"1/16", 8:"1/32"}[steps]
+    # Few ends lie right on a line. A note that ends closer to a thirty-second needs that grid.
+    edges = [p for p in starts if on(p,8)]+[b for b in ends if on(b,8) or not on(b,3,.004)]
+    return next((name for steps, name in ((2,"1/8"),(4,"1/16"))
+                 if steps >= fine and all(on(p,steps,.056) for p in edges)), "1/32")
 
 
 def retime(notes, old, new):

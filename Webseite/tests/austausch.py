@@ -32,7 +32,7 @@ const fs = require('fs');
   tracks[own] = Object.assign({}, tracks[own], { sample: Object.assign({}, tracks[own].sample, { root: 55 }) });
   // A note clip moved in the browser keeps its place in the desktop app.
   let extra = M.withContent(M.makeTrack({ name: 'Aus dem Web', role: 'Keyboard', instrument: 'Klavier' }), [], [[44100, 66150, 64, 96, [[0, 0], [40, 80], [100, 30]]]]);
-  extra = M.moveClip(extra, 0, 3 * 88200 + 500);
+  extra = M.move([extra], [[0, extra.clips[0].offset, M.clipEnd(extra.clips[0])]], 3 * 88200 + 500, 0).tracks[0];
   const parts = F.saveSongstudio(tracks.concat([extra]), assets);
   fs.writeFileSync(process.argv[3], Buffer.concat(parts.map(p => Buffer.from(p.buffer, p.byteOffset, p.byteLength))));
   console.log(JSON.stringify(summary));
@@ -49,7 +49,8 @@ def main():
     keys = Track(Asset(np.zeros((1, 2), "float32")), "Bass 1", "Keyboard", 0, instrument="808 Slide").with_notes(
         [instrumente.Note(0, 22050, 36, 96), instrumente.Note(22050, 44100, 43, 110, ((0, 20), (100, 90)))])
     # A split note clip, the second half moved: the browser must keep both clips.
-    keys = schnitt.move_clip(schnitt.split(keys, (22050,)), 1, 132300)
+    keys = schnitt.split(keys, (22050,))
+    (keys,), _ = schnitt.move([keys], [(0, keys.clips[1].offset, keys.clips[1].end)], 132300, 0)
     t = np.arange(20000)/44100
     sound = instrumente.Sample(np.sin(2*np.pi*224*t)[:, None].astype("float32"), 57, 30, "Chop")
     chop = Track.instrument_track("Chop", instrumente.CUSTOM, sample=sound).with_notes([instrumente.Note(0, 22050, 60, 96)])

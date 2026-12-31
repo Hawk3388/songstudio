@@ -179,7 +179,8 @@ class Studio(Arrangement):
         if self.transport.mode or self.pending:
             self.stop()
         else:
-            self.drag = self.region = self.placing = None
+            self.region = self.placing = None
+            self.let_go()
             self.draw()
 
     def jump(self, frame):
@@ -555,7 +556,7 @@ class Studio(Arrangement):
         return True
 
     def snapshot(self):
-        return self.tracks, self.selected, (self.rows, self.region, self.cursor)
+        return self.tracks, self.selected, (self.rows, self.region, self.cursor, self.picked)
 
     def change(self, tracks, selection=None, location=None):
         if not self.editable():
@@ -582,7 +583,7 @@ class Studio(Arrangement):
         self.layout(tracks)
         self.selected = min(selection, len(tracks)-1)
         if location is not None:
-            self.rows, self.region, self.cursor = location
+            self.rows, self.region, self.cursor, self.picked = (*location,None)[:4]
         self.rows = tuple(i for i in self.rows if i < len(tracks))
         self.drag = None
         self.view_start = min(self.view_start,max(0,self.full_span()-self.span()))
@@ -1327,8 +1328,8 @@ class Studio(Arrangement):
         """On an audio track the curve runs over whole clips."""
         clips = t.clips
         if self.region:
-            lo,hi = self.region
-            clips = tuple(c for c in clips if c.offset<hi and lo<c.end)
+            clips = tuple(c for c in clips if any(row==self.selected and c.offset<hi and lo<c.end
+                                                  for row,lo,hi in self.selection()))
         if len(clips)==1:
             return clips,"Nur der markierte Block" if len(t.clips)>1 else "Der ganze Block"
         if not clips:
@@ -1344,11 +1345,11 @@ class Studio(Arrangement):
             return self.curve_clips(t)
         if not self.region:
             return t.notes,"Alle Blöcke dieser Spur"
-        lo,hi = self.region
-        notes = tuple(n for n in t.notes if lo<=n.start<hi)
+        parts = [(lo,hi) for row,lo,hi in self.selection() if row==self.selected]
+        notes = tuple(n for n in t.notes if any(lo<=n.start<hi for lo,hi in parts))
         if len(notes)==len(t.notes) and len(t.clips)>1:
             return notes,"Alle Blöcke dieser Spur"
-        return notes,"Nur der markierte Block" if any((c.offset,c.end)==(lo,hi) for c in t.clips) else "Nur die Auswahl"
+        return notes,"Nur der markierte Block" if len(parts)==1 and parts[0] in ((c.offset,c.end) for c in t.clips) else "Nur die Auswahl"
 
     def curve_soon(self):
         if getattr(self,"curve_job",None) is None and getattr(self,"curve_editor",None) is not None:
@@ -1375,7 +1376,7 @@ class Studio(Arrangement):
         tracks = list(self.tracks)
         changed = [replace(part,curve=curve) if part in parts else part for part in (t.notes if t.instrument else t.clips)]
         tracks[self.selected] = t.with_notes(changed) if t.instrument else t.with_clips(changed)
-        self.change(tracks,location=(self.rows,self.region,self.cursor))
+        self.change(tracks,location=(self.rows,self.region,self.cursor,self.picked))
         self.info("Lautstärkekurve geändert · Sie läuft über jede Note." if t.instrument else
                   "Lautstärkekurve geändert · Sie läuft über jeden Block.")
 

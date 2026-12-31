@@ -32,23 +32,51 @@ class SchnittTests(unittest.TestCase):
         other = self.take.with_clips([Clip(self.take.asset,5,11,8)])
         before = (self.take,other)
         copied = schnitt.copy_range(before,(0,1),2,12)
-        cut = [schnitt.splice(t,2,12) for t in before]
-        after,rows = schnitt.paste(cut,(0,1),2,2,copied)
-        self.assertEqual(rows,(0,1))
+        cut = schnitt.clear(before,[(0,2,12),(1,2,12)])
+        after,parts = schnitt.paste(cut,(0,1),2,2,copied)
+        self.assertEqual([row for row,_,_ in parts],[0,1])
         for old,new in zip(before,after):
             np.testing.assert_array_equal(Mixer().render([old])[0], Mixer().render([new])[0])
 
     def test_gap_and_split(self):
         divided = schnitt.split(self.take,(7,10))
         self.assertEqual([(c.offset,c.end) for c in divided.clips],[(4,7),(7,10),(10,18)])
-        self.assertIs(schnitt.move_clip(divided,1,100),divided)
+        # A part moves past the others, and everything else stays in place.
+        moved,parts = schnitt.move([divided],[(0,7,10)],30,0)
+        self.assertEqual(([(c.offset,c.end) for c in moved[0].clips],parts),([(4,7),(10,18),(30,33)],((0,30,33),)))
+        # Recordings never lie on each other. They take the nearest gap.
+        for at, start in ((8,7),(11,7),(13,18),(5,7),(2,1),(1,1)):
+            moved,parts = schnitt.move([divided],[(0,7,10)],at,0)
+            self.assertEqual(parts,((0,start,start+3),))
+            self.assertEqual(sum(c.end-c.offset for c in moved[0].clips),14)
         gap = schnitt.splice(self.take,7,10,length=3)
         audio = Mixer().render([gap])[0]
         self.assertTrue(np.all(audio[7:10]==0))
         self.assertEqual(len(audio),18)
-        moved = schnitt.move_clip(gap,1,8)
+        (moved,),_ = schnitt.move([gap],[(0,10,18)],8,0)
         self.assertEqual(moved.clips[1].offset,8)
         self.assertIs(moved.clips[1].asset,self.take.asset)
+
+    def test_parts_on_several_tracks_belong_together(self):
+        other = self.take.with_clips([Clip(self.take.asset,0,4,20)])
+        parts = schnitt.add(schnitt.add((),[(1,20,24)]),[(0,4,18)])
+        self.assertEqual(parts,((0,4,18),(1,20,24)))
+        self.assertEqual(schnitt.add(parts,[(0,10,19)]),((0,4,19),(1,20,24)))
+        self.assertEqual(schnitt.remove(parts,(0,4,18)),((1,20,24),))
+        self.assertEqual(schnitt.remove(parts,(0,8,10)),((0,4,8),(0,10,18),(1,20,24)))
+        moved,places = schnitt.move([self.take,other],parts,10,1)
+        self.assertEqual([[c.offset for c in t.clips] for t in moved],[[],[10],[26]])
+        self.assertEqual(places,((1,10,24),(2,26,30)))
+        copied,_ = schnitt.move([self.take,other],parts,40,0,True)
+        self.assertEqual([[c.offset for c in t.clips] for t in copied],[[4,40],[20,56]])
+        # Pasting keeps the distance of the tracks and never moves what is already there.
+        clipboard = schnitt.grab([self.take,other],parts)
+        pasted,places = schnitt.paste([self.take,other,self.empty],(1,),30,30,clipboard)
+        self.assertEqual([[c.offset for c in t.clips] for t in pasted],[[4],[20,30],[46]])
+        pasted,places = schnitt.paste([self.take],(0,),6,6,schnitt.grab([other],[(0,20,24)]))
+        self.assertEqual([c.offset for c in pasted[0].clips],[4,18])
+        cleared = schnitt.clear([self.take,other],parts[:1])
+        self.assertEqual([t.clips for t in cleared],[(),other.clips])
 
     def test_duplicate_of_complete_take_adds_both_lanes_to_mix(self):
         mixer = Mixer()
@@ -59,8 +87,8 @@ class SchnittTests(unittest.TestCase):
     def test_empty_and_multichannel_paste(self):
         stereo = Track(Asset(np.full((8,2),(.1,.2),dtype="float32")), "Stereo","Beat",8)
         clipboard = schnitt.copy_range([self.take,stereo],(0,1),0,18)
-        lanes,rows = schnitt.paste([],(),3,3,clipboard)
-        self.assertEqual(rows,(0,1))
+        lanes,parts = schnitt.paste([],(),3,3,clipboard)
+        self.assertEqual([row for row,_,_ in parts],[0,1])
         np.testing.assert_array_equal(Mixer().render(lanes)[0][3:],Mixer().render([self.take,stereo])[0])
         single = schnitt.copy_range([stereo],(0,),0,8)
         replaced,_ = schnitt.paste(lanes,(0,1),0,30,single)

@@ -22,12 +22,12 @@ test("delete closes the gap, gap keeps later clips in place", () => {
   assert.deepStrictEqual(gap.clips.map(c => [c.asset, c.offset]), [["a", 0], ["b", 200]]);
 });
 
-test("copy and paste inserts behind the target and moves later audio", () => {
+test("copy and paste inserts behind the target", () => {
   const t = audio([clip("a", 0, 100, 0)]);
   const board = M.copyRange([t], [0], 10, 30);
   assert.strictEqual(board.length, 20);
-  const { tracks, rows } = M.paste([t], [0], 100, 100, board);
-  assert.deepStrictEqual(rows, [0]);
+  const { tracks, parts } = M.paste([t], [0], 100, 100, board);
+  assert.deepStrictEqual(parts, [[0, 100, 120]]);
   assert.deepStrictEqual(tracks[0].clips.map(c => [c.offset, c.start, c.stop]), [[0, 0, 100], [100, 10, 30]]);
 });
 
@@ -43,15 +43,20 @@ test("the grid follows the shortest note", () => {
   assert.strictEqual(grid([0, 1], [1, .375]), "1/32");
   assert.strictEqual(grid([0, 1], [1.125, 1]), "1/32");
   assert.strictEqual(grid([0, 1], [1.125, .5], [2.06, .5]), "1/32");
-  assert.strictEqual(grid([0, .45], [1, .9], [2, .002]), "1/8");
+  assert.strictEqual(grid([0, 1], [1, .625]), "1/32");
+  assert.strictEqual(grid([0, 1], [1, .425]), "1/32");
+  assert.strictEqual(grid([0, 1.4], [2, 1]), "1/32");
+  assert.strictEqual(grid([.09, .625], [1.59, 1]), "1/32");
+  assert.strictEqual(grid([0, .7], [1, 1]), "1/16");
+  assert.strictEqual(grid([0, .45], [1, .96], [2, .002]), "1/8");
 });
 
 test("notes and recordings never share a track", () => {
   const a = audio([clip("a", 0, 100, 0)]), n = notes([[0, 50, 40, 96]]);
   const board = M.copyRange([a, n], [1], 0, 50);
-  const { tracks, rows } = M.paste([a, n], [0], 0, 0, board);
+  const { tracks, parts } = M.paste([a, n], [0], 0, 0, board);
   assert.strictEqual(tracks.length, 3);
-  assert.deepStrictEqual(rows, [2]);
+  assert.deepStrictEqual(parts, [[2, 0, 50]]);
   assert.strictEqual(tracks[2].instrument, "Bass");
   assert.deepStrictEqual(tracks[2].notes, [[0, 50, 40, 96]]);
   assert.deepStrictEqual(tracks[0].clips, a.clips);
@@ -64,16 +69,38 @@ test("split cuts clips and notes", () => {
   assert.deepStrictEqual(n.notes, [[0, 40, 40, 96], [40, 100, 40, 96]]);
 });
 
-test("moving a clip stops at its neighbours", () => {
+test("clips move past each other and take the nearest gap", () => {
   const t = audio([clip("a", 0, 100, 0), clip("b", 0, 100, 300)]);
-  assert.strictEqual(M.moveClip(t, 0, 250).clips[0].offset, 200);
-  assert.strictEqual(M.moveClip(t, 1, 10).clips[1].offset, 100);
+  const move = (part, at) => M.move([t], [part], at, 0).tracks[0].clips.map(c => [c.asset, c.offset]);
+  assert.deepStrictEqual(move([0, 0, 100], 1000), [["b", 300], ["a", 1000]]);
+  assert.deepStrictEqual(move([0, 0, 100], 250), [["a", 200], ["b", 300]]);
+  assert.deepStrictEqual(move([0, 0, 100], 360), [["b", 300], ["a", 400]]);
+  assert.deepStrictEqual(move([0, 300, 400], 10), [["a", 0], ["b", 100]]);
+  // A recording pasted where one lies goes to the next gap. Nothing is pushed away.
+  const { tracks, parts } = M.paste([t], [0], 50, 50, M.copyRange([t], [0], 0, 100));
+  assert.deepStrictEqual([tracks[0].clips.map(c => c.offset), parts], [[0, 100, 300], [[0, 100, 200]]]);
 });
 
-test("paste on several tracks needs matching rows", () => {
+test("parts on several tracks belong together", () => {
+  const a = audio([clip("a", 0, 100, 0)]), b = audio([clip("b", 0, 50, 200)]);
+  const parts = M.add([[1, 200, 250]], [[0, 0, 100]]);
+  assert.deepStrictEqual(parts, [[0, 0, 100], [1, 200, 250]]);
+  assert.deepStrictEqual(M.remove(parts, [0, 0, 100]), [[1, 200, 250]]);
+  assert.deepStrictEqual(M.remove(parts, [0, 40, 60]), [[0, 0, 40], [0, 60, 100], [1, 200, 250]]);
+  const moved = M.move([a, b], parts, 30, 1);
+  assert.deepStrictEqual(moved.tracks.map(t => t.clips.map(c => c.offset)), [[], [30], [230]]);
+  assert.deepStrictEqual(moved.parts, [[1, 30, 130], [2, 230, 280]]);
+  const copied = M.move([a, b], parts, 400, 0, true);
+  assert.deepStrictEqual(copied.tracks.map(t => t.clips.map(c => c.offset)), [[0, 400], [200, 600]]);
+  assert.deepStrictEqual(M.clear([a, b], [parts[0]]).map(t => t.clips.length), [0, 1]);
+});
+
+test("paste keeps the distance of several tracks", () => {
   const a = audio([clip("a", 0, 100, 0)]), b = audio([clip("b", 0, 100, 0)]), c = audio([]);
   const board = M.copyRange([a, b], [0, 1], 0, 10);
-  assert.throws(() => M.paste([a, b, c], [0, 1, 2], 0, 0, board), /genauso viele/);
+  const { tracks } = M.paste([a, b, c], [1, 2], 300, 300, board);
+  assert.deepStrictEqual(tracks.map(t => t.clips.map(k => k.offset)), [[0], [0, 300], [300]]);
+  assert.strictEqual(M.paste([a, b, c], [2], 0, 0, board).tracks.length, 4);
 });
 
 test("retime keeps notes on the new grid", () => {
@@ -120,7 +147,7 @@ test("note clips split, move, grow and save like audio clips", async () => {
   assert.deepStrictEqual(edges(t), [[0, bar], [3 * bar, 4 * bar]]);
   const split = M.split(t, [R]);
   assert.deepStrictEqual(edges(split), [[0, R], [R, bar], [3 * bar, 4 * bar]]);
-  const moved = M.moveClip(split, 1, 2 * bar);
+  const moved = M.move([split], [[0, R, bar]], 2 * bar, 0).tracks[0];
   assert.deepStrictEqual(edges(moved), [[0, R], [2 * bar, 2 * bar + R], [3 * bar, 4 * bar]]);
   assert.deepStrictEqual(moved.notes.map(n => n[0]), [0, 2 * bar, 3 * bar]);
   // Roll edits: a note grows its clip, a loose note gets its own bar, an emptied clip goes.
@@ -194,7 +221,7 @@ test("audio clips keep their volume curve when cut, moved and saved", async () =
   const lane = M.makeTrack({ name: "Beat", role: "Beat", clips: [M.clipCurve(clip, rise)] });
   const halves = M.split(lane, [500]);
   assert.deepStrictEqual(halves.clips.map(c => c.curve), [[[0, 0], [100, 50]], [[0, 50], [100, 100]]]);
-  assert.deepStrictEqual(M.moveClip(halves, 1, 800).clips[1].curve, [[0, 50], [100, 100]]);
+  assert.deepStrictEqual(M.move([halves], [[0, 500, 1000]], 800, 0).tracks[0].clips[1].curve, [[0, 50], [100, 100]]);
   assert.ok(!("curve" in M.clipCurve(lane.clips[0], [])));
   assert.ok(Math.abs(K.gains(rise, .5, 1)[128] - .75 * .75) < 1e-6);
   for (const [track, version] of [[lane, 11], [Object.assign({}, lane, { clips: [clip] }), 5]]) {
@@ -217,7 +244,7 @@ test("volume curves match the desktop, follow cuts and are saved as version 11",
   const rise = K.PRESETS.Lauter;
   const lane = M.withContent(M.makeTrack({ name: "N", role: "Keyboard", instrument: "Fläche" }), [], [[0, 2000, 60, 96, rise], [2000, 3000, 62, 96]]);
   assert.deepStrictEqual(M.split(lane, [1000]).notes.map(n => n[4]), [[[0, 0], [100, 50]], [[0, 50], [100, 100]], undefined]);
-  assert.deepStrictEqual(M.shiftTrack(lane, 500).notes[0], [500, 2500, 60, 96, rise]);
+  assert.deepStrictEqual(M.shift(lane, 500).notes[0], [500, 2500, 60, 96, rise]);
   assert.deepStrictEqual(M.retimeTrack(lane, 60).notes[0], [0, 4000, 60, 96, rise]);
   const parts = F.saveSongstudio([lane], new Map());
   const data = Buffer.concat(parts.map(p => Buffer.from(p.buffer, p.byteOffset, p.byteLength)));
@@ -236,10 +263,10 @@ test("notes move and copy between tracks without shifting the rest", () => {
   assert.deepStrictEqual(starts(M.paste([a, b, c], [1], 100, 100, board).tracks[1]), [100]);
   assert.deepStrictEqual(starts(M.paste([a, b, c], [2], 0, 0, board).tracks[2]), [0, 0, 300]);
   assert.deepStrictEqual(starts(M.paste([a, b, c], [2], 250, 250, board).tracks[2]), [0, 250, 300]);
-  const moved = M.drop([a, b, c], [0], 100, 200, 100, 1);
+  const moved = M.move([a, b, c], [[0, 100, 200]], 100, 1);
   assert.deepStrictEqual(moved.tracks.map(starts), [[0], [100], [0, 300]]);
-  const copied = M.drop([a, b, c], [0], 0, 200, 400, 3, true);
-  assert.deepStrictEqual([copied.rows, copied.tracks.map(starts)], [[3], [[0, 100], [], [0, 300], [400, 500]]]);
+  const copied = M.move([a, b, c], [[0, 0, 200]], 400, 3, true);
+  assert.deepStrictEqual([copied.parts.map(p => p[0]), copied.tracks.map(starts)], [[3], [[0, 100], [], [0, 300], [400, 500]]]);
   const audio = Object.assign(M.makeTrack({ name: "D" }), { clips: [] });
-  assert.throws(() => M.drop([a, audio], [0], 0, 200, 0, 1), /Notenspuren/);
+  assert.throws(() => M.move([a, audio], [[0, 0, 200]], 0, 1), /Notenspuren/);
 });

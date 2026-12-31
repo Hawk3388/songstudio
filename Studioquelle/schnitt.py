@@ -16,18 +16,80 @@ def section(clips, left, right, shift=0):
                           curve=kurve.section(clip.curve, (lo-clip.offset)/length, (hi-clip.offset)/length))
 
 
+# A selection consists of parts: (row, start, end). They can lie on any tracks.
+
+def add(parts, extra):
+    """Both selections together. Parts of one row that overlap become one."""
+    result = []
+    for row, lo, hi in sorted({*parts, *extra}):
+        if result and result[-1][0] == row and lo < result[-1][2]:
+            result[-1] = row, result[-1][1], max(hi, result[-1][2])
+        else:
+            result.append((row, lo, hi))
+    return tuple(result)
+
+
+def remove(parts, part):
+    """The selection without one part."""
+    row, lo, hi = part
+    result = []
+    for r, a, b in parts:
+        if r != row or b <= lo or hi <= a:
+            result.append((r, a, b))
+        else:
+            result += [(r, x, y) for x, y in ((a, min(b, lo)), (max(a, hi), b)) if x < y]
+    return tuple(result)
+
+
+def holds(parts, part):
+    """Whether all of a part is marked."""
+    row, lo, hi = part
+    return any(r == row and a <= lo and hi <= b for r, a, b in parts)
+
+
+def rows_of(parts):
+    return tuple(sorted({row for row, _, _ in parts}))
+
+
+def hull(parts):
+    return (min(lo for _, lo, _ in parts), max(hi for _, _, hi in parts)) if parts else None
+
+
 @dataclass(frozen=True)
 class Clipboard:
-    """Copied lanes. start and rows say where they come from, if that is known."""
+    """Copied lanes from the frame start on, and the rows they come from.
+
+    parts are the copied places: (number of the lane, start, end), counted from start.
+    """
     length: int
     lanes: tuple
-    start: int | None = None
-    rows: tuple = ()
+    start: int = 0
+    rows: tuple = (0,)
+    parts: tuple = ()
+
+    def places(self):
+        return self.parts or tuple((n, 0, self.length) for n in range(len(self.lanes)))
+
+
+def grab(tracks, parts):
+    start, end = hull(parts)
+    rows = rows_of(parts)
+    lanes = tuple(tracks[row].with_clips(clip for r, lo, hi in parts if r == row
+                                         for clip in section(tracks[row].clips, lo, hi, -start)) for row in rows)
+    return Clipboard(end-start, lanes, start, rows,
+                     tuple((rows.index(row), lo-start, hi-start) for row, lo, hi in parts))
 
 
 def copy_range(tracks, rows, left, right):
-    return Clipboard(right-left, tuple(tracks[i].with_clips(section(tracks[i].clips, left, right, -left))
-                                       for i in rows), left, tuple(rows))
+    return grab(tracks, [(row, left, right) for row in rows])
+
+
+def clear(tracks, parts, close=False):
+    """Remove the parts. Everything behind them stays in place, or moves up with close."""
+    tracks = list(tracks)
+    for row, lo, hi in sorted(parts, reverse=True):
+        tracks[row] = splice(tracks[row], lo, hi, length=0 if close else hi-lo)
+    return tracks
 
 
 def splice(track, left, right, insert=(), length=0):
@@ -37,15 +99,75 @@ def splice(track, left, right, insert=(), length=0):
     return track.with_clips((*before, *middle, *after))
 
 
-def insert(track, at, source, clipboard, foreign):
-    """Insert at one place. Where the gap is large enough, later clips stay in time."""
-    end = at+clipboard.length
-    if free(track, at, end):
-        return splice(track, at, end, source.clips, clipboard.length)
-    if foreign and track.instrument:
-        # Notes from another track join the ones that are already there.
-        return track.with_notes({*track.notes, *(n.shift(at) for n in source.notes)})
-    return splice(track, at, at, source.clips, clipboard.length)
+def free(track, left, right):
+    return not any(clip.offset < right and clip.end > left for clip in track.clips)
+
+
+def join(track, at, source):
+    """Put clips on a track. Notes that meet others there join them in one clip."""
+    clips = [replace(clip, offset=clip.offset+at) for clip in source.clips]
+    if all(free(track, clip.offset, clip.end) for clip in clips):
+        return track.with_clips((*track.clips, *clips))
+    if not track.instrument:
+        raise ValueError("Hier liegt schon eine Aufnahme.")
+    blocks = []
+    for lo, hi in sorted((clip.offset, clip.end) for clip in (*track.clips, *clips)):
+        if blocks and lo < blocks[-1][1]:
+            blocks[-1][1] = max(blocks[-1][1], hi)
+        else:
+            blocks.append([lo, hi])
+    return track.with_notes({*track.notes, *(n.shift(at) for n in source.notes)}, blocks=blocks)
+
+
+def room(tracks, clipboard, at, targets, notes=False, forward=False):
+    """The nearest place where recordings do not lie on others, with notes for notes too."""
+    taken = sorted((other.offset-clip.end, other.end-clip.offset)
+                   for lane, row in zip(clipboard.lanes, targets) if row < len(tracks) and (notes or not lane.instrument)
+                   for clip in lane.clips for other in tracks[row].clips)
+    gaps = []
+    for lo, hi in taken:
+        if gaps and lo < gaps[-1][1]:
+            gaps[-1][1] = max(gaps[-1][1], hi)
+        else:
+            gaps.append([lo, hi])
+    for lo, hi in gaps:
+        if lo < at < hi:
+            return hi if forward or lo < 0 or hi-at <= at-lo else lo
+    return at
+
+
+def put(tracks, clipboard, at, targets):
+    """Put every lane on its row. Rows behind the last track become new tracks."""
+    tracks = list(tracks)
+    filled = []
+    for source, row in zip(clipboard.lanes, targets):
+        if row >= len(tracks):
+            row = len(tracks)
+            tracks.append(source.with_clips(()))
+        tracks[row] = join(tracks[row], at, source)
+        filled.append(row)
+    return tracks, tuple(filled)
+
+
+def fits(track, source):
+    return bool(track.instrument) == bool(source.instrument)
+
+
+def move(tracks, parts, at, down, copy=False):
+    """Move or copy the parts: the first starts at the frame at, all go down by some rows.
+
+    Everything else stays in place. Returns the tracks and the parts at their new places.
+    """
+    clipboard = grab(tracks, parts)
+    base = list(tracks) if copy else clear(tracks, parts)
+    targets = [row+down for row in clipboard.rows]
+    for source, row in zip(clipboard.lanes, targets):
+        if row < len(base) and not fits(base[row], source):
+            raise ValueError("Noten passen nur auf Notenspuren." if source.instrument else
+                             "Aufnahmen passen nur auf Audiospuren.")
+    at = room(base, clipboard, at, targets)
+    tracks, filled = put(base, clipboard, at, targets)
+    return tracks, tuple((filled[n], at+lo, at+hi) for n, lo, hi in clipboard.places())
 
 
 def split(track, positions):
@@ -57,69 +179,34 @@ def split(track, positions):
     return track.with_clips(clips)
 
 
-def move_clip(track, index, offset):
-    clips = list(track.clips)
-    clip = clips[index]
-    lo = clips[index-1].end if index else 0
-    offset = max(lo, offset)
-    if index+1 < len(clips):
-        offset = min(offset, clips[index+1].offset - (clip.end-clip.offset))
-    clips[index] = replace(clip, offset=offset)
-    return track.with_clips(clips)
+def paste(tracks, rows, left, right, clipboard, gap=False):
+    """Insert at left and replace what is marked up to right. Nothing behind it moves.
 
-
-def paste(tracks, rows, left, right, clipboard):
+    Recordings go to the next gap if there is no room, with gap notes do so as well.
+    Returns the tracks and the parts that were filled.
+    """
     tracks = list(tracks)
+    lanes = clipboard.lanes
     targets = list(rows)
-    sources = clipboard.lanes
-    if len(sources) == 1 and targets:
-        sources = sources * len(targets)
-    elif len(targets) > 1 and len(targets) != len(sources):
-        raise ValueError("Wähle eine Zielspur oder genauso viele Spuren wie beim Kopieren.")
-    if len(targets) == 1 and len(sources) > 1:
-        targets = list(range(targets[0], min(len(tracks), targets[0]+len(sources))))
-    filled = []
-    for n, source in enumerate(sources):
-        i = targets[n] if n < len(targets) else len(tracks)
-        # Notes and recordings cannot share a track. Keep both on their own.
-        if i == len(tracks) or bool(tracks[i].instrument) != bool(source.instrument):
-            i = len(tracks)
-            tracks.append(source.with_clips(()))
-        if left == right:
-            tracks[i] = insert(tracks[i], left, source, clipboard, i not in clipboard.rows)
-        else:
-            tracks[i] = splice(tracks[i], left, right, source.clips, clipboard.length)
-        filled.append(i)
-    return tracks, tuple(filled)
-
-
-def free(track, left, right):
-    return not any(clip.offset < right and clip.end > left for clip in track.clips)
-
-
-def drop(tracks, rows, left, right, at, down, copy=False):
-    """Put a range on another place or track. Everything else stays where it is."""
-    tracks = list(tracks)
-    lanes = copy_range(tracks, rows, left, right).lanes
-    length = right-left
-    if not copy:
-        for i in rows:
-            tracks[i] = splice(tracks[i], left, right, length=length)
-    filled = []
-    for i, source in zip(rows, lanes):
-        i = min(i+down, len(tracks))
-        if i == len(tracks):
-            tracks.append(source.with_clips(()))
-        target = tracks[i]
-        if bool(target.instrument) != bool(source.instrument):
-            raise ValueError("Noten passen nur auf Notenspuren." if source.instrument else
-                             "Aufnahmen passen nur auf Audiospuren.")
-        if free(target, at, at+length):
-            tracks[i] = splice(target, at, at+length, source.clips, length)
-        elif target.instrument:
-            # Notes join the ones that are already there.
-            tracks[i] = target.with_notes({*target.notes, *(n.shift(at) for n in source.notes)})
-        else:
-            raise ValueError("Hier liegt schon eine Aufnahme. Ziehe auf eine freie Stelle.")
-        filled.append(i)
-    return tracks, tuple(filled)
+    if len(lanes) == 1 and targets:
+        clipboard = replace(clipboard, lanes=lanes*len(targets),
+                            parts=tuple((n, lo, hi) for n in range(len(targets)) for _, lo, hi in clipboard.places()))
+        lanes = clipboard.lanes
+    elif targets and len(targets) != len(lanes):
+        # The first track is the target, the others keep their distance to it.
+        targets = [targets[0]+row-clipboard.rows[0] for row in clipboard.rows]
+    fresh = len(tracks)
+    for n, source in enumerate(lanes):
+        row = targets[n] if n < len(targets) else fresh
+        # Notes and recordings cannot share a track. They get a new one.
+        if row >= len(tracks) or not fits(tracks[row], source):
+            row, fresh = fresh, fresh+1
+        targets[n:n+1] = [row]
+    if left < right:
+        # Only replace what is marked if everything has room there.
+        cleared = clear(tracks, [(row, left, right) for row in targets if row < len(tracks)])
+        if room(cleared, clipboard, left, targets) == left:
+            tracks = cleared
+    at = room(tracks, clipboard, left, targets, notes=gap, forward=True)
+    tracks, filled = put(tracks, clipboard, at, targets)
+    return tracks, tuple((filled[n], at+lo, at+hi) for n, lo, hi in clipboard.places())

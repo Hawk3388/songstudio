@@ -241,7 +241,7 @@ class InstrumentTests(unittest.TestCase):
         halves = schnitt.split(lane,(RATE,)).notes
         self.assertEqual([n.curve for n in halves[:2]],[((0,0),(100,50)),((0,50),(100,100))])
         self.assertEqual(lane.retimed(90).notes[0].curve,rise)
-        self.assertEqual(schnitt.move_clip(lane,1,12*RATE).notes[-1].curve,fall)
+        self.assertEqual(schnitt.move([lane],[(0,8*RATE,10*RATE)],12*RATE,0)[0][0].notes[-1].curve,fall)
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)/"Kurve.songstudio"
             save_project(path,[lane])
@@ -363,7 +363,7 @@ class InstrumentTests(unittest.TestCase):
         split = schnitt.split(t,(RATE,))
         self.assertEqual([(c.offset,c.end) for c in split.clips],[(0,RATE),(RATE,bar),(3*bar,4*bar)])
         self.assertEqual(split.notes,notes)
-        moved = schnitt.move_clip(split,1,2*bar)
+        (moved,),_ = schnitt.move([split],[(0,RATE,bar)],2*bar,0)
         self.assertEqual([(c.offset,c.end) for c in moved.clips],[(0,RATE),(2*bar,2*bar+RATE),(3*bar,4*bar)])
         self.assertEqual(moved.notes,(Note(0,RATE,60),Note(2*bar,2*bar+RATE,62),Note(3*bar,3*bar+RATE,64)))
         # Roll edits: a note grows its clip, a loose note gets its own bar, an emptied clip goes.
@@ -637,8 +637,14 @@ class RollTests(unittest.TestCase):
         self.assertEqual(grid((0,1),(1,.375)),"1/32")
         self.assertEqual(grid((0,1),(1.125,1)),"1/32")
         self.assertEqual(grid((0,1),(1.125,.5),(2.06,.5)),"1/32")
-        # A shortened note and the rest of a cut say nothing about it.
-        self.assertEqual(grid((0,.45),(1,.9),(2,.002)),"1/8")
+        # Notes rarely end right on a line. The closest one decides: 5/32, 3.4/32, 11.2/32.
+        self.assertEqual(grid((0,1),(1,.625)),"1/32")
+        self.assertEqual(grid((0,1),(1,.425)),"1/32")
+        self.assertEqual(grid((0,1.4),(2,1)),"1/32")
+        self.assertEqual(grid((.09,.625),(1.59,1)),"1/32")
+        self.assertEqual(grid((0,.7),(1,1)),"1/16")
+        # A note played a little short and the rest of a cut do not make it finer.
+        self.assertEqual(grid((0,.45),(1,.96),(2,.002)),"1/8")
 
     def test_notes_travel_between_piano_rolls_and_refine_the_grid(self):
         app, roll = self.app, self.roll
@@ -742,7 +748,7 @@ class RollTests(unittest.TestCase):
         self.assertIsNone(app.roll)
         self.assertEqual(app.region,(app.tracks[0].clips[0].offset,app.tracks[0].clips[0].end))
         from types import SimpleNamespace
-        app.double_click(SimpleNamespace(x=app.x_at(RATE*3//2),y=app.row_tops[0]+50))
+        app.double_click(SimpleNamespace(x=app.x_at(RATE*3//2),y=app.row_tops[0]+50,state=0))
         self.root.update()
         self.assertEqual(app.roll.notes,(Note(RATE,2*RATE,38,55),))
         self.assertEqual(app.roll.track.bpm,60)

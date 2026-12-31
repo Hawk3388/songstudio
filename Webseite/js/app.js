@@ -18,8 +18,12 @@
       this.selected = -1;
       this.rows = [];
       this.region = null;
+      // Single parts on any tracks, marked with Ctrl. The region then spans all of them.
+      // They only count as long as rows and region are still the same.
+      this.picked = null;
+      // Where the context menu was opened. Its paste goes there.
+      this.spot = null;
       this.cursor = 0;
-      this.selectedClip = null;
       this.viewStart = 0;
       this.scale = 60 / RATE;
       this.snap = true;
@@ -27,6 +31,7 @@
       this.noteCopy = null;
       // Start of the copied range and of its first note, if they come from the overview.
       this.noteOrigin = null;
+      // The parts last copied or pasted. Pasting again continues behind them.
       this.copied = null;
       // After copying in the overview a click on notes chooses the target. "copy" or "paste".
       this.placing = null;
@@ -90,18 +95,36 @@
       return this.rows.length ? this.rows.filter(i => i < this.tracks.length) : this.selected >= 0 && this.selected < this.tracks.length ? [this.selected] : [];
     }
 
+    /** The marked parts: [row, start, end]. */
+    selection() {
+      const r = this.region, rows = this.selectedRows();
+      if (!r || r[1] <= r[0]) return [];
+      return this.picked && this.picked.key === rows + "|" + r ? this.picked.parts : rows.map(row => [row, r[0], r[1]]);
+    }
+
+    /** Rows, region, start point and parts of a selection, as change() takes them. */
+    location(parts) {
+      const rows = M.rowsOf(parts), region = M.hull(parts);
+      return { rows, region, cursor: region[0], picked: { key: rows + "|" + region, parts } };
+    }
+
+    choose(parts) {
+      if (parts.length) Object.assign(this, this.location(parts));
+      else { this.rows = this.selected >= 0 ? [this.selected] : []; this.region = this.picked = null; }
+      this.updateRangeLabel();
+    }
+
+    contains(row, frame) { return this.selection().some(p => p[0] === row && p[1] <= frame && frame < p[2]); }
+
     select(row) {
       this.selected = row;
       this.rows = row >= 0 ? [row] : [];
-      this.selectedClip = null;
       this.inspector();
     }
 
     setCursor(frame) {
       this.cursor = Math.max(0, Math.round(frame));
-      this.region = null;
-      this.selectedClip = null;
-      this.copiedHead = true;
+      this.region = this.spot = null;
       this.updateRangeLabel();
       this.board.draw();
       this.roll.draw();
@@ -114,7 +137,7 @@
     }
 
     snapshot() {
-      return { tracks: this.tracks, selected: this.selected, rows: this.rows, region: this.region, cursor: this.cursor, name: this.name };
+      return { tracks: this.tracks, selected: this.selected, rows: this.rows, region: this.region, picked: this.picked, cursor: this.cursor, name: this.name };
     }
 
     /** Every edit goes through here: one undo step, redraw, save the session. */
@@ -130,10 +153,9 @@
       this.selected = selected < tracks.length ? selected : tracks.length - 1;
       if (options.rows) this.rows = options.rows.filter(i => i < tracks.length);
       else this.rows = this.rows.filter(i => i < tracks.length);
-      if ("region" in options) this.region = options.region;
+      if ("region" in options) { this.region = options.region; this.picked = options.picked || null; }
       if ("cursor" in options) this.cursor = options.cursor;
       if (options.name) this.name = options.name;
-      this.selectedClip = null;
       if (options.status) this.info(options.status);
       this.render();
       this.persist();
@@ -152,14 +174,14 @@
       if (!this.editable() || !this.undoStack.length) return;
       this.redoStack.push(this.snapshot());
       const s = this.undoStack.pop();
-      this.apply(s.tracks, s.selected, { rows: s.rows, region: s.region, cursor: s.cursor, name: s.name, status: "Rückgängig gemacht." });
+      this.apply(s.tracks, s.selected, { rows: s.rows, region: s.region, picked: s.picked, cursor: s.cursor, name: s.name, status: "Rückgängig gemacht." });
     }
 
     redo() {
       if (!this.editable() || !this.redoStack.length) return;
       this.undoStack.push(this.snapshot());
       const s = this.redoStack.pop();
-      this.apply(s.tracks, s.selected, { rows: s.rows, region: s.region, cursor: s.cursor, name: s.name, status: "Wiederhergestellt." });
+      this.apply(s.tracks, s.selected, { rows: s.rows, region: s.region, picked: s.picked, cursor: s.cursor, name: s.name, status: "Wiederhergestellt." });
     }
 
     // ---------- Rendering ----------
@@ -278,9 +300,9 @@
     curveTarget() {
       const t = this.tracks[this.selected];
       if (!t) return null;
+      const parts = this.selection().filter(p => p[0] === this.selected);
       if (!t.instrument) {
-        const [lo, hi] = this.region || [-Infinity, Infinity];
-        const clips = t.clips.filter(c => c.offset < hi && lo < M.clipEnd(c)), n = clips.length;
+        const clips = !this.region ? t.clips : t.clips.filter(c => parts.some(p => c.offset < p[2] && p[1] < M.clipEnd(c))), n = clips.length;
         return { clips, text: !n ? "Kein Block markiert" : n === 1 ? (t.clips.length > 1 ? "Nur der markierte Block" : "Der ganze Block") :
           n === t.clips.length ? "Alle Blöcke dieser Spur" : `${n} markierte Blöcke` };
       }
@@ -290,9 +312,9 @@
         return { notes: Array.from(chosen), text: n === 1 ? "1 markierte Note" : n ? `${n} markierte Noten` : "Nächste neue Noten", next: !n };
       }
       if (!this.region) return { notes: t.notes, text: "Alle Blöcke dieser Spur" };
-      const [lo, hi] = this.region, notes = t.notes.filter(n => lo <= n[0] && n[0] < hi);
+      const notes = t.notes.filter(n => parts.some(p => p[1] <= n[0] && n[0] < p[2]));
       if (notes.length === t.notes.length && t.clips.length > 1) return { notes, text: "Alle Blöcke dieser Spur" };
-      const block = t.clips.some(c => c.offset === lo && M.clipEnd(c) === hi);
+      const block = parts.length === 1 && t.clips.some(c => c.offset === parts[0][1] && M.clipEnd(c) === parts[0][2]);
       return { notes, text: block ? "Nur der markierte Block" : "Nur die Auswahl" };
     }
 
@@ -300,7 +322,7 @@
       if (!this.curveEditor || !this.curveEditor.node.isConnected && this.curveSeen) return;
       // Called while drawing: work only when the marking or the track changed.
       const r = this.region || [], chosen = this.roll.selection;
-      const seen = [this.tracks[this.selected], r[0], r[1], this.roll.row, chosen.size, chosen.values().next().value, this.roll.curve];
+      const seen = [this.tracks[this.selected], r[0], r[1], this.picked, this.roll.row, chosen.size, chosen.values().next().value, this.roll.curve];
       if (this.curveSeen && seen.every((v, i) => v === this.curveSeen[i])) return;
       this.curveSeen = seen;
       const target = this.curveTarget();
@@ -675,7 +697,8 @@
       if (this.roll.row >= 0) return false;
       if (k === "Delete" || k === "Backspace") { this.rangeEdit("delete"); return true; }
       if (k === "Escape") {
-        this.region = null; this.rows = []; this.selectedClip = null; this.placing = this.named = null;
+        this.board.letGo();
+        this.region = this.picked = this.spot = null; this.rows = []; this.placing = this.named = null;
         this.updateRangeLabel(); this.board.draw();
         return true;
       }
@@ -693,7 +716,7 @@
     nudge(direction, extend) {
       if (!this.editable() || !this.tracks.length) return;
       this.stopPlayback();
-      this.named = null;
+      this.named = this.spot = null;
       const step = Math.max(1, Math.round(10 / this.scale));
       if (extend) {
         const [lo, hi] = this.region || [this.cursor, this.cursor];
@@ -846,6 +869,7 @@
     selectAll() {
       if (!this.tracks.length || !this.editable()) return;
       this.rows = this.tracks.map((_, i) => i);
+      this.picked = this.spot = null;
       if (this.selected < 0) this.selected = 0;
       this.region = this.duration() ? [0, this.duration()] : null;
       this.cursor = 0;
@@ -870,27 +894,27 @@
 
     rangeEdit(action) {
       if (!this.editable()) return;
-      let rows = this.selectedRows();
+      const spot = this.spot;
+      this.spot = null;
+      let rows = this.selectedRows(), parts = this.selection();
       if (action === "paste" && !this.clipboard) {
         this.info("Markiere zuerst einen Bereich und kopiere ihn mit Strg+C.");
         return;
       }
-      if (action !== "paste" && action !== "split" && (!this.region || !rows.length)) {
+      if (action !== "paste" && action !== "split" && !parts.length) {
         this.info("Klicke auf einen Clipnamen oder ziehe in der Spur, um etwas zu markieren.");
         return;
       }
       if (action === "split" && !rows.length) { this.info("Wähle zuerst eine Spur."); return; }
-      let [lo, hi] = this.region || [this.cursor, this.cursor];
+      let cursor = this.region ? this.region[0] : this.cursor, message = "";
       let tracks = this.tracks.slice();
-      let region = this.region;
       if (action === "copy" || action === "cut") {
-        this.clipboard = M.copyRange(tracks, rows, lo, hi);
+        this.clipboard = M.grab(tracks, parts);
         const notes = this.clipboard.lanes.find(l => l.notes.length);
         this.noteCopy = notes ? notes.notes.map(n => [n[0] - notes.notes[0][0], n[1] - notes.notes[0][0], ...n.slice(2)]) : null;
-        this.noteOrigin = notes ? [lo, lo + notes.notes[0][0]] : null;
+        this.noteOrigin = notes ? [cursor, cursor + notes.notes[0][0]] : null;
         this.named = null;
-        this.copied = action === "copy" ? { rows: rows.join(","), region: region.join(",") } : null;
-        this.copiedHead = false;
+        this.copied = action === "copy" ? String(parts) : null;
         if (action === "copy") {
           this.placing = "copy";
           this.board.draw();
@@ -899,43 +923,38 @@
         }
       }
       if (action === "paste") {
-        if (this.copied && this.copied.rows === rows.join(",") && region && this.copied.region === region.join(",")) {
-          lo = hi;
-        } else if (this.copied && !this.copiedHead && !region && rows.join(",") === this.copied.rows) {
-          lo = hi = Number(this.copied.region.split(",")[1]);
-        } else if (this.named != null && rows.length === 1 && rows[0] === this.named) {
-          lo = hi = this.clipboard.start;
-        } else if (lo === hi) {
-          lo = hi = this.inTime(lo);
-        }
-        try {
-          const result = M.paste(tracks, rows, lo, hi, this.clipboard);
-          tracks = result.tracks;
-          rows = result.rows;
-        } catch (error) {
-          this.info(error.message);
-          return;
-        }
-        region = [lo, lo + this.clipboard.length];
+        const behind = parts.length > 0 && this.copied === String(parts);
+        let [left, right] = this.region || [cursor, cursor];
+        if (behind) left = right;
+        else if (spot) { rows = [spot[0]]; left = right = this.inTime(spot[1]); }
+        else if (this.named != null && rows.length === 1 && rows[0] === this.named) left = right = this.clipboard.start;
+        else if (left === right) left = right = this.inTime(left);
+        ({ tracks, parts } = M.paste(tracks, rows, left, right, this.clipboard, behind));
+        cursor = M.hull(parts)[0];
         this.named = null;
-        this.copied = { rows: rows.join(","), region: region.join(",") };
-        this.copiedHead = false;
+        this.copied = String(parts);
+        if (rows.length && !M.rowsOf(parts).includes(rows[0])) message = "Noten und Aufnahmen brauchen eigene Spuren · Unten auf einer neuen Spur eingefügt.";
+        else if (cursor !== left) message = "Eingefügt · Weil dort kein Platz war, in der nächsten Lücke.";
       } else if (action === "duplicate") {
         const first = tracks.length;
-        for (const i of rows) {
-          const original = tracks[i];
-          tracks.push(Object.assign(M.trim(original, lo, hi), { id: M.uid("t"), name: original.name + " (Kopie)", mute: false, solo: false }));
+        rows = M.rowsOf(parts);
+        const { lanes, start } = M.grab(tracks, parts);
+        rows.forEach((row, n) => tracks.push(Object.assign(M.shift(lanes[n], start), { id: M.uid("t"), name: tracks[row].name + " (Kopie)", mute: false, solo: false })));
+        parts = parts.map(([row, lo, hi]) => [first + rows.indexOf(row), lo, hi]);
+      } else if (action === "split") {
+        for (const row of rows) {
+          const own = parts.filter(p => p[0] === row);
+          tracks[row] = M.split(tracks[row], own.length ? own.flatMap(p => [p[1], p[2]]) : [this.cursor]);
         }
-        rows = tracks.slice(first).map((_, k) => first + k);
-      } else if (action !== "copy") {
-        for (const i of rows) {
-          const t = tracks[i];
-          if (action === "split") tracks[i] = M.split(t, [lo, hi]);
-          else if (action === "trim") tracks[i] = M.trim(t, lo, hi);
-          // Later clips stay where they are. Only "close" lets them move up.
-          else tracks[i] = M.splice(t, lo, hi, null, action === "close" ? 0 : hi - lo);
+      } else if (action === "trim") {
+        for (const row of M.rowsOf(parts)) {
+          const { lanes, start } = M.grab(tracks, parts.filter(p => p[0] === row));
+          tracks[row] = M.shift(lanes[0], start);
         }
-        if (["cut", "delete", "close"].includes(action)) region = null;
+      } else {
+        // Later clips stay where they are. Only "close" lets them move up.
+        tracks = M.clear(tracks, parts, action === "close");
+        parts = [];
       }
       if (M.sameContent(tracks, this.tracks)) {
         this.info("An dieser Stelle gibt es nichts zu bearbeiten.");
@@ -945,8 +964,9 @@
       const messages = { cut: "Ausgeschnitten", paste: "Eingefügt", delete: "Gelöscht", close: "Gelöscht und Lücke geschlossen",
         trim: "Zugeschnitten", split: "Clip geteilt", duplicate: "Auswahl dupliziert" };
       const hint = action === "cut" ? "Klicke in die Zielspur und drücke Strg+V." : "Strg+Z macht den Schritt rückgängig.";
-      this.change(tracks, rows[0], { rows, region, cursor: lo, status: messages[action] + " · " + hint });
-      if (action === "paste" || action === "duplicate") { this.board.reveal(rows[0]); this.board.draw(); }
+      const place = parts.length ? this.location(parts) : { rows, region: null, cursor };
+      this.change(tracks, place.rows[0], Object.assign(place, { status: message || messages[action] + " · " + hint }));
+      if (action === "paste" || action === "duplicate") { this.board.reveal(place.rows[0]); this.board.draw(); }
     }
 
     // ---------- View ----------
@@ -1125,7 +1145,7 @@
       const start = this.region && this.region[1] > this.region[0] ? this.region[0] : this.cursor;
       this.recordBefore = { tracks: before, snapshot: this.snapshot() };
       this.tracks = tracks;
-      this.selected = row; this.rows = [row]; this.region = null; this.selectedClip = null;
+      this.selected = row; this.rows = [row]; this.region = null;
       this.cursor = start;
       this.recordRow = row;
       if (this.roll.row >= 0) this.closeRoll();

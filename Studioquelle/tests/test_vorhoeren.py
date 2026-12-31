@@ -61,7 +61,7 @@ class PlaybackTests(unittest.TestCase):
         mix = Mixer().render([one])[0][:,0]
         np.testing.assert_allclose(mix[[100, 3*RATE//8, RATE-100]], [.1, .009, .1], atol=1e-6)
         self.assertLess(np.abs(np.diff(mix)).max(), .001)
-        self.assertEqual([c.curve for c in schnitt.move_clip(one, 2, RATE).clips], [(), ((0,30),(100,30)), ()])
+        self.assertEqual([c.curve for c in schnitt.move([one], [(0, one.clips[2].offset, one.clips[2].end)], RATE, 0)[0][0].clips], [(), ((0,30),(100,30)), ()])
 
     def test_volume_curve_of_a_voice_follows_the_effects(self):
         time = np.arange(2*RATE)/RATE

@@ -229,9 +229,64 @@
     return withContent(track, section(track.clips, left, right, shift), noteSection(track.notes, left, right, shift));
   }
 
-  /** Copied lanes. start and rows say where they come from. */
+  // A selection consists of parts: [row, start, end]. They can lie on any tracks.
+
+  /** Both selections together. Parts of one row that overlap become one. */
+  function add(parts, extra) {
+    const out = [];
+    for (const [row, lo, hi] of parts.concat(extra).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])) {
+      const last = out[out.length - 1];
+      if (last && last[0] === row && (lo < last[2] || lo === last[1])) last[2] = Math.max(last[2], hi);
+      else out.push([row, lo, hi]);
+    }
+    return out;
+  }
+
+  /** The selection without one part. */
+  function remove(parts, [row, lo, hi]) {
+    const out = [];
+    for (const part of parts) {
+      const [i, a, b] = part;
+      if (i !== row || b <= lo || hi <= a) { out.push(part); continue; }
+      if (a < lo) out.push([i, a, lo]);
+      if (hi < b) out.push([i, hi, b]);
+    }
+    return out;
+  }
+
+  /** Whether all of a part is marked. */
+  const holds = (parts, [row, lo, hi]) => parts.some(p => p[0] === row && p[1] <= lo && hi <= p[2]);
+
+  function shift(track, delta) {
+    return withContent(track, track.clips.map(c => Object.assign({}, c, { offset: c.offset + delta })),
+      track.notes.map(n => [n[0] + delta, n[1] + delta, ...n.slice(2)]));
+  }
+
+  const rowsOf = parts => Array.from(new Set(parts.map(p => p[0]))).sort((a, b) => a - b);
+
+  const hull = parts => (parts.length ? [Math.min(...parts.map(p => p[1])), Math.max(...parts.map(p => p[2]))] : null);
+
+  /** Copied lanes from start on, the rows they come from, and the copied places counted from start. */
+  function grab(tracks, parts) {
+    const [start, end] = hull(parts), rows = rowsOf(parts);
+    const lanes = rows.map(row => {
+      const own = parts.filter(p => p[0] === row), t = tracks[row];
+      return withContent(t, own.flatMap(p => section(t.clips, p[1], p[2], -start)), own.flatMap(p => noteSection(t.notes, p[1], p[2], -start)));
+    });
+    return { length: end - start, lanes, start, rows, parts: parts.map(p => [rows.indexOf(p[0]), p[1] - start, p[2] - start]) };
+  }
+
   function copyRange(tracks, rows, left, right) {
-    return { length: right - left, lanes: rows.map(i => lane(tracks[i], left, right, -left)), start: left, rows: rows.slice() };
+    return grab(tracks, rows.map(row => [row, left, right]));
+  }
+
+  /** Remove the parts. Everything behind them stays in place, or moves up with close. */
+  function clear(tracks, parts, close = false) {
+    tracks = tracks.slice();
+    for (const [row, lo, hi] of parts.slice().sort((a, b) => b[1] - a[1])) {
+      tracks[row] = splice(tracks[row], lo, hi, null, close ? 0 : hi - lo);
+    }
+    return tracks;
   }
 
   function splice(track, left, right, insert, length = 0) {
@@ -249,19 +304,38 @@
     return !track.clips.some(c => c.offset < right && clipEnd(c) > left);
   }
 
-  /** Notes join the ones that are already there. */
+  /** Put clips on a track. Notes that meet others there join them in one clip. */
   function join(track, at, source) {
+    const clips = source.clips.map(c => Object.assign({}, c, { offset: c.offset + at }));
+    const shifted = source.notes.map(n => [n[0] + at, n[1] + at, ...n.slice(2)]);
+    if (clips.every(c => free(track, c.offset, clipEnd(c)))) return withContent(track, track.clips.concat(clips), track.notes.concat(shifted));
+    if (!track.instrument) throw new Error("Hier liegt schon eine Aufnahme.");
+    const blocks = [];
+    for (const c of track.clips.concat(clips).sort(byOffset)) {
+      const last = blocks[blocks.length - 1];
+      if (last && c.offset < last[1]) last[1] = Math.max(last[1], clipEnd(c));
+      else blocks.push([c.offset, clipEnd(c)]);
+    }
     const known = new Set(track.notes.map(n => JSON.stringify(n)));
-    const added = source.notes.map(n => [n[0] + at, n[1] + at, ...n.slice(2)]).filter(n => !known.has(JSON.stringify(n)));
-    return withContent(track, track.clips, track.notes.concat(added));
+    return withContent(track, blocks.map(([lo, hi]) => noteClip(lo, hi)), track.notes.concat(shifted.filter(n => !known.has(JSON.stringify(n)))));
   }
 
-  /** Insert at one place. Where the gap is large enough, later clips stay in time. */
-  function insert(track, at, source, clipboard, foreign) {
-    const end = at + clipboard.length;
-    if (free(track, at, end)) return splice(track, at, end, source, clipboard.length);
-    if (foreign && track.instrument) return join(track, at, source);
-    return splice(track, at, at, source, clipboard.length);
+  /** The nearest place where recordings do not lie on others, with notes for notes too. */
+  function room(tracks, clipboard, at, targets, notes = false, forward = false) {
+    const taken = [];
+    clipboard.lanes.forEach((lane, n) => {
+      const track = tracks[targets[n]];
+      if (!track || lane.instrument && !notes) return;
+      for (const c of lane.clips) for (const other of track.clips) taken.push([other.offset - clipEnd(c), clipEnd(other) - c.offset]);
+    });
+    const gaps = [];
+    for (const [lo, hi] of taken.sort((a, b) => a[0] - b[0])) {
+      const last = gaps[gaps.length - 1];
+      if (last && lo < last[1]) last[1] = Math.max(last[1], hi);
+      else gaps.push([lo, hi]);
+    }
+    for (const [lo, hi] of gaps) if (lo < at && at < hi) return forward || lo < 0 || hi - at <= at - lo ? hi : lo;
+    return at;
   }
 
   /** An empty track with the sound of the source. */
@@ -272,24 +346,36 @@
     return Object.assign({}, source, { id: uid("t"), name, clips: [], notes: [], mute: false, solo: false });
   }
 
-  /** Put a range on another place or track. Everything else stays where it is. */
-  function drop(tracks, rows, left, right, at, down, copy = false) {
+  /** Put every lane on its row. Rows behind the last track become new tracks. */
+  function put(tracks, clipboard, at, targets) {
     tracks = tracks.slice();
-    const length = right - left, lanes = copyRange(tracks, rows, left, right).lanes;
-    if (!copy) for (const i of rows) tracks[i] = splice(tracks[i], left, right, null, length);
-    const filled = rows.map((row, k) => {
-      const source = lanes[k], i = Math.min(row + down, tracks.length);
-      if (i === tracks.length) tracks.push(sibling(tracks, source));
-      const target = tracks[i];
-      if (Boolean(target.instrument) !== Boolean(source.instrument)) {
+    const filled = clipboard.lanes.map((source, n) => {
+      let row = targets[n];
+      if (row >= tracks.length) {
+        row = tracks.length;
+        tracks.push(sibling(tracks, source));
+      }
+      tracks[row] = join(tracks[row], at, source);
+      return row;
+    });
+    return { tracks, parts: clipboard.parts.map(([n, lo, hi]) => [filled[n], at + lo, at + hi]) };
+  }
+
+  const fits = (track, source) => Boolean(track.instrument) === Boolean(source.instrument);
+
+  /**
+   * Move or copy the parts: the first starts at the frame at, all go down by some rows.
+   * Everything else stays in place. Returns the tracks and the parts at their new places.
+   */
+  function move(tracks, parts, at, down, copy = false) {
+    const clipboard = grab(tracks, parts), base = copy ? tracks : clear(tracks, parts);
+    const targets = clipboard.rows.map(row => row + down);
+    clipboard.lanes.forEach((source, n) => {
+      if (targets[n] < base.length && !fits(base[targets[n]], source)) {
         throw new Error(source.instrument ? "Noten passen nur auf Notenspuren." : "Aufnahmen passen nur auf Audiospuren.");
       }
-      if (free(target, at, at + length)) tracks[i] = splice(target, at, at + length, source, length);
-      else if (target.instrument) tracks[i] = join(target, at, source);
-      else throw new Error("Hier liegt schon eine Aufnahme. Ziehe auf eine freie Stelle.");
-      return i;
     });
-    return { tracks, rows: filled };
+    return put(base, clipboard, room(base, clipboard, at, targets), targets);
   }
 
   function split(track, positions) {
@@ -312,54 +398,34 @@
     return lane(track, left, right, 0);
   }
 
-  /** Move one clip, but never over its neighbours. */
-  function moveClip(track, index, offset) {
-    const clips = track.clips.slice();
-    const c = clips[index];
-    offset = Math.max(index ? clipEnd(clips[index - 1]) : 0, offset);
-    if (index + 1 < clips.length) offset = Math.min(offset, clips[index + 1].offset - (c.stop - c.start));
-    offset = Math.round(offset);
-    clips[index] = Object.assign({}, c, { offset });
-    // The notes of a note clip travel with it.
-    const lo = c.offset, hi = clipEnd(c), delta = offset - c.offset;
-    const notes = track.notes.map(n => (n[0] >= lo && n[0] < hi ? [n[0] + delta, n[1] + delta, ...n.slice(2)] : n));
-    return withContent(track, clips, notes);
-  }
-
-  function shiftTrack(track, delta) {
-    const first = Math.min(...track.clips.map(c => c.offset), ...track.notes.map(n => n[0]), Infinity);
-    if (first === Infinity) return track;
-    delta = Math.round(Math.max(-first, delta));
-    return withContent(track, track.clips.map(c => Object.assign({}, c, { offset: c.offset + delta })),
-      track.notes.map(n => [n[0] + delta, n[1] + delta, ...n.slice(2)]));
-  }
-
-  function paste(tracks, rows, left, right, clipboard) {
-    tracks = tracks.slice();
+  /**
+   * Insert at left and replace what is marked up to right. Nothing behind it moves.
+   * Recordings go to the next gap if there is no room, with gap notes do so as well.
+   * Returns the tracks and the parts that were filled.
+   */
+  function paste(tracks, rows, left, right, clipboard, gap = false) {
     let targets = rows.slice();
-    let sources = clipboard.lanes;
-    if (sources.length === 1 && targets.length) {
-      sources = targets.map(() => sources[0]);
-    } else if (targets.length > 1 && targets.length !== sources.length) {
-      throw new Error("Wähle eine Zielspur oder genauso viele Spuren wie beim Kopieren.");
+    const places = clipboard.parts || clipboard.lanes.map((_, n) => [n, 0, clipboard.length]);
+    clipboard = Object.assign({}, clipboard, { parts: places });
+    if (clipboard.lanes.length === 1 && targets.length) {
+      clipboard.lanes = targets.map(() => clipboard.lanes[0]);
+      clipboard.parts = targets.flatMap((_, n) => places.map(p => [n, p[1], p[2]]));
+    } else if (targets.length && targets.length !== clipboard.lanes.length) {
+      // The first track is the target, the others keep their distance to it.
+      targets = clipboard.rows.map(row => targets[0] + row - clipboard.rows[0]);
     }
-    if (targets.length === 1 && sources.length > 1) {
-      targets = [];
-      for (let i = rows[0]; i < Math.min(tracks.length, rows[0] + sources.length); i++) targets.push(i);
-    }
-    const filled = [];
-    sources.forEach((source, n) => {
-      let i = n < targets.length ? targets[n] : tracks.length;
-      // Notes and recordings cannot share a track. Keep both on their own.
-      if (i === tracks.length || Boolean(tracks[i].instrument) !== Boolean(source.instrument)) {
-        i = tracks.length;
-        tracks.push(sibling(tracks, source));
-      }
-      tracks[i] = left === right ? insert(tracks[i], left, source, clipboard, !(clipboard.rows || []).includes(i)) :
-        splice(tracks[i], left, right, source, clipboard.length);
-      filled.push(i);
+    let fresh = tracks.length;
+    targets = clipboard.lanes.map((source, n) => {
+      const row = targets[n];
+      // Notes and recordings cannot share a track. They get a new one.
+      return row == null || row >= tracks.length || !fits(tracks[row], source) ? fresh++ : row;
     });
-    return { tracks, rows: filled };
+    if (left < right) {
+      // Only replace what is marked if everything has room there.
+      const cleared = clear(tracks, targets.filter(row => row < tracks.length).map(row => [row, left, right]));
+      if (room(cleared, clipboard, left, targets) === left) tracks = cleared;
+    }
+    return put(tracks, clipboard, room(tracks, clipboard, left, targets, gap, true), targets);
   }
 
   function trackEnd(t) {
@@ -383,18 +449,17 @@
     // Cutting can leave slivers of a note. They say nothing about the grid.
     const spans = notes.filter(n => n[1] - n[0] >= .04 * beat).map(n => [n[0] / beat, n[1] / beat]);
     if (!spans.length) return "1/8";
-    const on = (at, steps, slack) => Math.abs(at - Math.round(at * steps) / steps) < slack;
+    const on = (at, steps, slack = .015) => Math.abs(at - Math.round(at * steps) / steps) < slack;
     const shortest = spans.reduce((least, [a, b]) => Math.min(least, b - a), Infinity);
-    // A note played a little short still belongs to its grid.
     const fine = [2, 4].find(steps => shortest * steps >= .6) || 8;
-    let starts = spans.map(span => span[0]).filter(a => on(a, 8, .015) || on(a, 3, .015));
-    // Freely moved clips lie on no grid. Then the length of the shortest note decides.
-    if (2 * starts.length < spans.length) starts = [];
-    // An end counts only right on a line. Other ends are just a matter of playing.
-    const points = starts.concat(starts.length ? spans.map(span => span[1]).filter(b => on(b, 8, .004) || on(b, 3, .004)) : []);
-    const straight = points.filter(q => on(q, 8, .015) && !on(q, 1, .015));
-    if (shortest * 3 >= .6 && points.filter(q => !on(q, 8, .015)).length > straight.length) return "Triolen";
-    return { 2: "1/8", 4: "1/16", 8: "1/32" }[[2, 4, 8].find(steps => steps >= fine && straight.every(q => on(q, steps, .015))) || 8];
+    let starts = spans.map(span => span[0]).filter(a => on(a, 8) || on(a, 3)), ends = spans.map(span => span[1]);
+    // Freely moved clips lie on no grid. Then only the lengths count.
+    if (2 * starts.length < spans.length) { starts = []; ends = spans.map(([a, b]) => b - a); }
+    const points = starts.concat(starts.length ? ends.filter(b => on(b, 8, .004) || on(b, 3, .004)) : []);
+    if (shortest * 3 >= .6 && points.filter(q => !on(q, 8)).length > points.filter(q => on(q, 8) && !on(q, 1)).length) return "Triolen";
+    // Few ends lie right on a line. A note that ends closer to a thirty-second needs that grid.
+    const edges = starts.filter(q => on(q, 8)).concat(ends.filter(b => on(b, 8) || !on(b, 3, .004)));
+    return { 2: "1/8", 4: "1/16" }[[2, 4].find(steps => steps >= fine && edges.every(q => on(q, steps, .056)))] || "1/32";
   }
 
   /** Clip edges for snapping, sorted. */
@@ -430,7 +495,7 @@
   const api = {
     RATE, ROLES, LOW_SOUNDS, BASSES, MELODIES, DRUMS, EFFECTS, SOUNDS, OLD_SOUNDS, NEW_SOUNDS, ELECTRIC, PIANO, CUSTOM, SAMPLE_SECONDS, DEFAULT_TIMBRE, LOW, HIGH, uid, noteName, makeTrack, clipEnd,
     assetIds, detectRoot, prepareSample,
-    section, noteSection, withCurve, clipCurve, copyRange, splice, drop, split, trim, moveClip, shiftTrack, paste, trackEnd,
+    section, noteSection, withCurve, clipCurve, add, remove, holds, rowsOf, hull, grab, copyRange, clear, splice, shift, move, split, trim, paste, trackEnd,
     trackStart, duration, edges, finestGrid, retime, sameContent, audible, withContent, noteBlocks, retimeTrack, barOf,
   };
   root.SW = root.SW || {};

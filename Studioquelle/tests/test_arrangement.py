@@ -549,7 +549,7 @@ class ArrangementTests(unittest.TestCase):
         app.range_edit("delete")
         self.assertEqual(len(app.tracks[1].notes),4)
         self.assertEqual(app.tracks[1].clips[0].end-app.tracks[1].clips[0].offset,RATE//2)
-        app.double_click(SimpleNamespace(x=app.x_at(app.tracks[1].clips[0].offset+100),y=y+40))
+        app.double_click(SimpleNamespace(x=app.x_at(app.tracks[1].clips[0].offset+100),y=y+40,state=0))
         self.assertIsNotNone(app.roll)
         app.roll.leave()
         self.assertIsNone(app.roll)
@@ -719,6 +719,105 @@ class ArrangementTests(unittest.TestCase):
         click(app.x_at(2*beat)+3,0,dx=40)
         self.assertNotEqual(app.region[0],2*beat)
 
+    def test_clips_move_past_each_other_and_beyond_the_end(self):
+        app, beat, click = self.notes_app()
+        lane = app.tracks[2]
+        first, last = [(c.offset,c.end) for c in lane.clips]
+        size = first[1]-first[0]
+        # Beyond the last clip of the same track. The view keeps its scale while dragging.
+        x = app.x_at(beat*.2)
+        y = app.row_tops[2]+9-app.board.canvasy(0)
+        px = app.geometry()[1]
+        app.press(SimpleNamespace(x=x,y=y,state=0))
+        app.move(SimpleNamespace(x=x+200,y=y,state=0))
+        self.assertEqual(app.geometry()[1],px)
+        self.assertTrue(app.board.find_withtag("move"))
+        to = x+(last[1]-first[0])*px
+        app.move(SimpleNamespace(x=to,y=y,state=0))
+        app.release(SimpleNamespace(x=to,y=y,state=0))
+        self.assertEqual([n.start for n in app.tracks[2].notes],[12*beat,last[1]])
+        self.assertEqual(app.region,(last[1],last[1]+size))
+        self.assertIsNone(app.view_span)
+        self.assertFalse(app.board.find_withtag("move"))
+        app.undo()
+        self.assertEqual(app.tracks[2],lane)
+        # At the edge of the window it scrolls on, further than the song is long.
+        app.press(SimpleNamespace(x=x,y=y,state=0))
+        app.move(SimpleNamespace(x=app.board.winfo_width()+5,y=y,state=0))
+        for _ in range(20):
+            app.go_on()
+        app.release(SimpleNamespace(x=app.board.winfo_width()+5,y=y,state=0))
+        self.assertGreater(app.tracks[2].notes[-1].start,last[1]+4*beat)
+        self.assertEqual(app.tracks[2].notes[-1].start%(beat//2),0)
+        self.assertIsNone(app.edge_job)
+        app.undo()
+        # Escape stops a drag and changes nothing.
+        app.press(SimpleNamespace(x=x,y=y,state=0))
+        app.move(SimpleNamespace(x=x+200,y=y,state=0))
+        app.escape()
+        app.release(SimpleNamespace(x=x+200,y=y,state=0))
+        self.assertEqual(app.tracks[2],lane)
+        self.assertIsNone(app.view_span)
+
+    def test_ctrl_marks_several_clips_that_move_together(self):
+        app, beat, click = self.notes_app()
+        before = app.tracks
+        piano, (one,two) = before[0].clips[0], before[2].clips
+        parts = (0,piano.offset,piano.end), (2,two.offset,two.end)
+        click(app.x_at(beat),0,9)
+        # On the name or in the notes, both add the clip. It does not open.
+        click(app.x_at(12.5*beat),2,50,state=4)
+        self.assertIsNone(app.roll)
+        self.assertEqual(app.selection(),parts)
+        click(app.x_at(.5*beat),2,9,state=4)
+        self.assertEqual(len(app.selection()),3)
+        click(app.x_at(.5*beat),2,9,state=4)
+        self.assertEqual(app.selection(),parts)
+        self.assertEqual(app.tracks,before)
+        # Only what is marked is lit up, not the clip between.
+        lit = [app.board.coords(item) for item in app.board.find_withtag("selection")]
+        self.assertFalse([box for box in lit if box[1] >= app.row_tops[1] and box[0] < app.x_at(4*beat)])
+        # All of it moves together, everything else stays.
+        click(app.x_at(beat),0,9,dx=app.x_at(4*beat)-app.x_at(0)+2)
+        self.assertEqual(app.tracks[0].notes[0].start,4*beat)
+        self.assertEqual([n.start for n in app.tracks[2].notes],[0,16*beat])
+        self.assertEqual(app.selection(),tuple((row,lo+4*beat,hi+4*beat) for row,lo,hi in parts))
+        app.undo()
+        self.assertEqual((app.tracks,app.selection()),(before,parts))
+        # Copy and paste keep the shape. Delete takes only the marked clips.
+        app.range_edit("copy")
+        app.range_edit("paste")
+        self.assertEqual([len(t.notes) for t in app.tracks[:3]],[16,0,3])
+        app.undo()
+        app.range_edit("delete")
+        self.assertEqual([len(t.notes) for t in app.tracks[:3]],[0,0,1])
+        app.undo()
+        app.range_edit("duplicate")
+        self.assertEqual([[n.start//beat for n in t.notes] for t in app.tracks[4:]],[list(range(8)),[12]])
+        app.undo()
+        # A plain click marks only one again. Ctrl on a track name takes all its clips.
+        click(app.x_at(beat),0,9)
+        self.assertEqual(app.selection(),parts[:1])
+        click(100,2,20,state=4)
+        self.assertEqual(len(app.selection()),3)
+        click(100,2,20,state=4)
+        self.assertEqual(app.selection(),parts[:1])
+        # Dragging with Ctrl from an empty place adds a range.
+        click(app.x_at(12*beat)+2,2,50,dx=app.x_at(beat)-app.x_at(0),state=4)
+        self.assertEqual(app.selection(),(parts[0],(2,12*beat,13*beat)))
+        click(app.x_at(beat),0,9,state=4)
+        app.select_all()
+        self.assertEqual(len(app.selection()),4)
+
+    def test_a_curve_goes_only_to_the_marked_clips(self):
+        app, beat, click = self.notes_app()
+        app.selected = 2
+        first, last = app.tracks[2].clips
+        click(app.x_at(12.5*beat),2,9)
+        click(app.x_at(beat),0,9,state=4)
+        app.selected = 2
+        self.assertEqual(app.curve_clips(app.tracks[2])[0],(last,))
+
     def test_a_recording_moves_only_to_a_free_place(self):
         app = self.studio
         t = app.tracks[0]
@@ -730,9 +829,13 @@ class ArrangementTests(unittest.TestCase):
         def drag(to):
             app.press(SimpleNamespace(x=x,y=app.row_tops[0]+9-app.board.canvasy(0),state=0))
             app.release(SimpleNamespace(x=x+2,y=app.row_tops[to]+9-app.board.canvasy(0),state=0))
+        # It goes next to the other one, never over it.
         drag(1)
+        self.assertEqual(app.tracks[0].clips,())
+        self.assertEqual(sorted((c.offset,c.end) for c in app.tracks[1].clips),
+                         [(t.offset,t.clips[0].end),(t.clips[0].end,2*t.clips[0].end-t.offset)])
+        app.undo()
         self.assertEqual(app.tracks,before)
-        self.assertIn("freie Stelle",app.status["text"])
         drag(2)
         self.assertEqual((app.tracks[0].clips,app.tracks[2].offset),((),t.offset))
 
