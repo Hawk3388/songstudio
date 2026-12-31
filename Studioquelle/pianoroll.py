@@ -35,12 +35,14 @@ class PianoRoll(tk.Frame):
         self.selection = set()
         self.drag = None
         self.mouse_x = None
-        self.paste_at_head = True
+        # Notes copied in the overview go to the start point, others to the mouse.
+        self.paste_at_head = studio.note_origin is not None
         self.undo_count = self.redo_count = 0
         self.beat_px = 76
-        # Fine enough for the shortest note, so that every note lies on the grid.
+        # Fine enough for every note. It becomes finer by itself until a grid is chosen.
         self.grid_name = finest_grid(studio.tracks[index].notes,RATE*60/studio.tracks[index].bpm)
         self.division = GRIDS[self.grid_name]
+        self.grid_chosen = False
         self.velocity = 96
         # Like the velocity, the curve applies to marked and to new notes.
         curves = {n.curve for n in studio.tracks[index].notes}
@@ -310,6 +312,10 @@ class PianoRoll(tk.Frame):
     def sync(self):
         t = self.track
         self.notes = t.notes
+        found = finest_grid(self.notes,self.beat)
+        if not self.grid_chosen and GRIDS[found] > self.division:
+            self.division = GRIDS[found]
+            self.grid_box.set(found)
         self.show_ghosts()
         self.show_name()
         self.sound.set(t.instrument)
@@ -485,6 +491,7 @@ class PianoRoll(tk.Frame):
 
     def set_grid(self, grid):
         self.division = GRIDS[grid]
+        self.grid_chosen = True
         self.canvas.focus_set()
         self.draw()
 
@@ -843,8 +850,8 @@ class PianoRoll(tk.Frame):
         notes = self.app.note_copy = tuple(sorted(n.shift(-left) for n in self.selection))
         # The overview pastes the same phrase as a section of a note track.
         length = max(n.end for n in notes)
-        self.app.clipboard = schnitt.Clipboard(length,(self.track.with_clips(()).with_notes(notes),))
-        self.app.copied = None
+        self.app.clipboard = schnitt.Clipboard(length,(self.track.with_clips(()).with_notes(notes),),left,(self.index,))
+        self.app.copied = self.app.note_origin = None
         self.paste_at_head = False
 
     def paste(self):
@@ -854,7 +861,12 @@ class PianoRoll(tk.Frame):
             self.hint.config(text="Markiere zuerst Noten und kopiere sie mit Strg+C." if not self.app.clipboard else
                              "In die Piano-Roll passen nur Noten. Füge Aufnahmen in der Übersicht ein.")
             return
-        if self.mouse_x is None or self.paste_at_head:
+        origin = self.app.note_origin
+        if origin and self.paste_at_head:
+            # The phrase keeps the rest before its first note and, moved, its place in the bar.
+            sixteenth = self.beat/4
+            start = max(0,origin[1]+round(round((self.app.cursor-origin[0])/sixteenth)*sixteenth))
+        elif self.mouse_x is None or self.paste_at_head:
             start = self.frame(self.x(self.app.cursor),True)
         else:
             start = self.frame(self.mouse_x)
@@ -924,7 +936,7 @@ class PianoRoll(tk.Frame):
             if key in ("<Delete>","<BackSpace>","<Control-x>","<Control-k>"):
                 self.replace_selection(set())
             if key in ("<Control-c>","<Control-x>"):
-                self.hint.config(text=copied+" kopiert · Zeige auf die Zielstelle und drücke Strg+V.")
+                self.hint.config(text=copied+" kopiert · Zeige hier oder in einer anderen Notenspur auf die Zielstelle und drücke Strg+V.")
             elif key=="<Control-d>":
                 length = max(n.end for n in self.selection)-left
                 copied = {n.shift(length) for n in self.selection}

@@ -65,6 +65,8 @@ class Studio(Arrangement):
         self.selected = -1
         self.roll = None
         self.note_copy = ()
+        # Start of the copied range and of its first note, if they come from the overview.
+        self.note_origin = None
         self.undo_stack, self.redo_stack = [], []
         self.cursor = 0
         self.mixer, self.transport = Mixer(), Transport()
@@ -168,7 +170,7 @@ class Studio(Arrangement):
         if self.transport.mode or self.pending:
             self.stop()
         else:
-            self.drag = self.region = None
+            self.drag = self.region = self.placing = None
             self.draw()
 
     def jump(self, frame):
@@ -460,7 +462,7 @@ class Studio(Arrangement):
             return
         playing = self.transport.mode == "play"
         self.selected, self.rows, self.region = row,(row,),self.play_range if playing else None
-        self.drag = None
+        self.drag = self.placing = self.named = None
         if frame is not None and not playing:
             self.cursor = max(0,frame)
         self.roll = PianoRoll(self,row,frame,clicked)
@@ -766,7 +768,7 @@ class Studio(Arrangement):
         chroma.cache_clear()
         melodie.clear_cache()
         self.path = path
-        self.ghosts = None
+        self.ghosts = self.placing = self.named = None
         self.import_name = import_name
         tracks = tuple(tracks)
         self.saved = None if import_name else tracks

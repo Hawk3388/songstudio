@@ -229,8 +229,9 @@
     return withContent(track, section(track.clips, left, right, shift), noteSection(track.notes, left, right, shift));
   }
 
-  function copyRange(tracks, rows, left, right) {
-    return { length: right - left, lanes: rows.map(i => lane(tracks[i], left, right, -left)) };
+  /** Copied lanes. start and rows say where they come from. */
+  function copyRange(tracks, rows, left, right, cut = false) {
+    return { length: right - left, lanes: rows.map(i => lane(tracks[i], left, right, -left)), start: left, rows: rows.slice(), cut };
   }
 
   function splice(track, left, right, insert, length = 0) {
@@ -242,6 +243,53 @@
       .concat((insert ? insert.notes : []).map(n => [n[0] + left, n[1] + left, ...n.slice(2)]))
       .concat(noteSection(track.notes, right, null, shift));
     return withContent(track, clips, notes);
+  }
+
+  function free(track, left, right) {
+    return !track.clips.some(c => c.offset < right && clipEnd(c) > left);
+  }
+
+  /** Notes join the ones that are already there. */
+  function join(track, at, source) {
+    const known = new Set(track.notes.map(n => JSON.stringify(n)));
+    const added = source.notes.map(n => [n[0] + at, n[1] + at, ...n.slice(2)]).filter(n => !known.has(JSON.stringify(n)));
+    return withContent(track, track.clips, track.notes.concat(added));
+  }
+
+  /** Insert at one place. Where the gap is large enough, later clips stay in time. */
+  function insert(track, at, source, clipboard, foreign) {
+    const end = at + clipboard.length;
+    if (free(track, at, end) && (foreign || !clipboard.cut)) return splice(track, at, end, source, clipboard.length);
+    if (foreign && track.instrument) return join(track, at, source);
+    return splice(track, at, at, source, clipboard.length);
+  }
+
+  /** An empty track with the sound of the source. */
+  function sibling(tracks, source) {
+    const names = new Set(tracks.map(t => t.name));
+    let name = source.name + " (Kopie)";
+    for (let k = 2; names.has(name); k++) name = `${source.name} (Kopie ${k})`;
+    return Object.assign({}, source, { id: uid("t"), name, clips: [], notes: [], mute: false, solo: false });
+  }
+
+  /** Put a range on another place or track. Everything else stays where it is. */
+  function drop(tracks, rows, left, right, at, down, copy = false) {
+    tracks = tracks.slice();
+    const length = right - left, lanes = copyRange(tracks, rows, left, right).lanes;
+    if (!copy) for (const i of rows) tracks[i] = splice(tracks[i], left, right, null, length);
+    const filled = rows.map((row, k) => {
+      const source = lanes[k], i = Math.min(row + down, tracks.length);
+      if (i === tracks.length) tracks.push(sibling(tracks, source));
+      const target = tracks[i];
+      if (Boolean(target.instrument) !== Boolean(source.instrument)) {
+        throw new Error(source.instrument ? "Noten passen nur auf Notenspuren." : "Aufnahmen passen nur auf Audiospuren.");
+      }
+      if (free(target, at, at + length)) tracks[i] = splice(target, at, at + length, source, length);
+      else if (target.instrument) tracks[i] = join(target, at, source);
+      else throw new Error("Hier liegt schon eine Aufnahme. Ziehe auf eine freie Stelle.");
+      return i;
+    });
+    return { tracks, rows: filled };
   }
 
   function split(track, positions) {
@@ -305,12 +353,10 @@
       // Notes and recordings cannot share a track. Keep both on their own.
       if (i === tracks.length || Boolean(tracks[i].instrument) !== Boolean(source.instrument)) {
         i = tracks.length;
-        const names = new Set(tracks.map(t => t.name));
-        let name = source.name + " (Kopie)";
-        for (let k = 2; names.has(name); k++) name = `${source.name} (Kopie ${k})`;
-        tracks.push(Object.assign({}, source, { id: uid("t"), name, clips: [], notes: [], mute: false, solo: false }));
+        tracks.push(sibling(tracks, source));
       }
-      tracks[i] = splice(tracks[i], left, right, source, clipboard.length);
+      tracks[i] = left === right ? insert(tracks[i], left, source, clipboard, !(clipboard.rows || []).includes(i)) :
+        splice(tracks[i], left, right, source, clipboard.length);
       filled.push(i);
     });
     return { tracks, rows: filled };
@@ -334,15 +380,21 @@
 
   /** The coarsest grid from 1/8 on that holds every note, as in Studioquelle/instrumente.py. */
   function finestGrid(notes, beat) {
-    if (!notes.length) return "1/8";
-    const shortest = Math.min(...notes.map(n => n[1] - n[0])) / beat;
-    const placed = steps => notes.every(n => Math.abs(n[0] / beat * steps - Math.round(n[0] / beat * steps)) < .04);
-    // Notes on the beat alone say nothing about triplets.
-    const triplets = Math.abs(shortest * 3 - 1) < .1 || !placed(1);
+    // Cutting can leave slivers of a note. They say nothing about the grid.
+    const spans = notes.filter(n => n[1] - n[0] >= .04 * beat).map(n => [n[0] / beat, n[1] / beat]);
+    if (!spans.length) return "1/8";
+    const on = (at, steps, slack) => Math.abs(at - Math.round(at * steps) / steps) < slack;
+    const shortest = spans.reduce((least, [a, b]) => Math.min(least, b - a), Infinity);
     // A note played a little short still belongs to its grid.
-    const fits = [["1/8", 2], ["Triolen", 3], ["1/16", 4], ["1/32", 8]].filter(([, steps]) => shortest * steps >= .6 && (steps !== 3 || triplets));
+    const fine = [2, 4].find(steps => shortest * steps >= .6) || 8;
+    let starts = spans.map(span => span[0]).filter(a => on(a, 8, .015) || on(a, 3, .015));
     // Freely moved clips lie on no grid. Then the length of the shortest note decides.
-    return (fits.find(([, steps]) => placed(steps)) || fits.find(([name]) => name !== "Triolen") || ["1/32"])[0];
+    if (2 * starts.length < spans.length) starts = [];
+    // An end counts only right on a line. Other ends are just a matter of playing.
+    const points = starts.concat(starts.length ? spans.map(span => span[1]).filter(b => on(b, 8, .004) || on(b, 3, .004)) : []);
+    const straight = points.filter(q => on(q, 8, .015) && !on(q, 1, .015));
+    if (shortest * 3 >= .6 && points.filter(q => !on(q, 8, .015)).length > straight.length) return "Triolen";
+    return { 2: "1/8", 4: "1/16", 8: "1/32" }[[2, 4, 8].find(steps => steps >= fine && straight.every(q => on(q, steps, .015))) || 8];
   }
 
   /** Clip edges for snapping, sorted. */
@@ -378,7 +430,7 @@
   const api = {
     RATE, ROLES, LOW_SOUNDS, BASSES, MELODIES, DRUMS, EFFECTS, SOUNDS, OLD_SOUNDS, NEW_SOUNDS, ELECTRIC, PIANO, CUSTOM, SAMPLE_SECONDS, DEFAULT_TIMBRE, LOW, HIGH, uid, noteName, makeTrack, clipEnd,
     assetIds, detectRoot, prepareSample,
-    section, noteSection, withCurve, clipCurve, copyRange, splice, split, trim, moveClip, shiftTrack, paste, trackEnd,
+    section, noteSection, withCurve, clipCurve, copyRange, splice, drop, split, trim, moveClip, shiftTrack, paste, trackEnd,
     trackStart, duration, edges, finestGrid, retime, sameContent, audible, withContent, noteBlocks, retimeTrack, barOf,
   };
   root.SW = root.SW || {};

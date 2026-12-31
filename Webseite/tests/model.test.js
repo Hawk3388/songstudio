@@ -40,6 +40,10 @@ test("the grid follows the shortest note", () => {
   assert.strictEqual(grid([0, .125]), "1/32");
   assert.strictEqual(grid([0, 1 / 3], [1 / 3, 1 / 3]), "Triolen");
   assert.strictEqual(grid([.09, .25], [1.59, 1]), "1/16");
+  assert.strictEqual(grid([0, 1], [1, .375]), "1/32");
+  assert.strictEqual(grid([0, 1], [1.125, 1]), "1/32");
+  assert.strictEqual(grid([0, 1], [1.125, .5], [2.06, .5]), "1/32");
+  assert.strictEqual(grid([0, .45], [1, .9], [2, .002]), "1/8");
 });
 
 test("notes and recordings never share a track", () => {
@@ -220,4 +224,22 @@ test("volume curves match the desktop, follow cuts and are saved as version 11",
   assert.ok(data.includes('"version":11'));
   const back = await F.loadSongstudio(data.buffer.slice(data.byteOffset, data.byteOffset + data.length), () => { throw new Error("resample"); });
   assert.deepStrictEqual(back.tracks[0].notes, lane.notes);
+});
+
+test("notes move and copy between tracks without shifting the rest", () => {
+  const note = (at, pitch) => [at, at + 50, pitch, 96];
+  const lane = (name, ...notes) => M.withContent(M.makeTrack({ name, instrument: "Bass" }), [], notes);
+  const a = lane("A", note(0, 40), note(100, 41)), b = lane("B"), c = lane("C", note(0, 50), note(300, 51));
+  const starts = t => t.notes.map(n => n[0]);
+  const board = M.copyRange([a, b, c], [0], 100, 200);
+  // An empty track, notes in the same place and a free gap: nothing moves away.
+  assert.deepStrictEqual(starts(M.paste([a, b, c], [1], 100, 100, board).tracks[1]), [100]);
+  assert.deepStrictEqual(starts(M.paste([a, b, c], [2], 0, 0, board).tracks[2]), [0, 0, 300]);
+  assert.deepStrictEqual(starts(M.paste([a, b, c], [2], 250, 250, board).tracks[2]), [0, 250, 300]);
+  const moved = M.drop([a, b, c], [0], 100, 200, 100, 1);
+  assert.deepStrictEqual(moved.tracks.map(starts), [[0], [100], [0, 300]]);
+  const copied = M.drop([a, b, c], [0], 0, 200, 400, 3, true);
+  assert.deepStrictEqual([copied.rows, copied.tracks.map(starts)], [[3], [[0, 100], [], [0, 300], [400, 500]]]);
+  const audio = Object.assign(M.makeTrack({ name: "D" }), { clips: [] });
+  assert.throws(() => M.drop([a, audio], [0], 0, 200, 0, 1), /Notenspuren/);
 });

@@ -16,6 +16,13 @@ Lade **Songstudio-Setup.exe** für Windows x64 herunter. Der Installer richtet S
 
 Markiere einen Bereich, kopiere ihn mit **Strg+C**, klicke an die Zielstelle und füge ihn mit **Strg+V** ein. Ohne neue Zielstelle setzt Songstudio die Kopie direkt hinter das Original. Ein Klick unter die letzte Spur fügt auf einer neuen Spur ein. Noten und Aufnahmen bleiben immer auf getrennten Spuren.
 
+So kommt ein Teil auf eine andere Spur, zum Beispiel vom Klavier aufs E-Piano:
+
+- **Ziehen:** Ziehe den Clip am Namen auf die andere Spur. Einen markierten Teil kannst du überall anfassen und nach oben oder unten ziehen. Mit gedrückter **Strg**-Taste entsteht eine Kopie. Unter der letzten Spur entsteht eine neue. Ein gestrichelter Rahmen zeigt vorher, wo die Clips landen.
+- **Kopieren:** Nach Strg+C wählt ein Klick in eine Notenspur die Zielstelle, statt die Piano-Roll zu öffnen. Ein Klick auf den Spurnamen links behält die ursprüngliche Zeit bei. Ein Klick auf die eingefügten Noten oder ein Doppelklick auf andere öffnet die Piano-Roll, Esc beendet das Auswählen.
+
+Noten rasten dabei im Takt ein, auch schon beim Markieren. Je weiter du hineinzoomst, desto feiner wird es, bis zu 1/16. Gerade nach unten gezogen behalten sie ihre Zeit. Liegen auf der Zielspur schon Noten, bleiben sie erhalten. **Bearbeiten → An Clipgrenzen und Takt einrasten** schaltet das Einrasten ab.
+
 ## Bass und Melodie schreiben
 
 Wähle auf der Startseite **Notenspur erstellen** oder im Projekt **Spur hinzufügen → Bass** oder **Melodie**. In der Piano-Roll läuft die Zeit nach rechts. Je höher ein Balken liegt, desto höher klingt der Ton.
@@ -24,7 +31,8 @@ Wähle auf der Startseite **Notenspur erstellen** oder im Projekt **Spur hinzuf�
 - Ziehe einen Balken zum Verschieben. Ziehe seinen linken Rand für den Anfang oder den rechten Rand für das Ende. Rechtsklick löscht eine Note. Ziehe mit der rechten Maustaste über mehrere Noten, um sie in einem Schritt zu löschen.
 - Mit **Auswählen** oben ziehst du einen Rahmen um mehrere Noten. Im Modus **Zeichnen** geht das mit gedrückter Umschalttaste. Mit Strg kommt der Rahmen zur Auswahl dazu. Umschalt+Klick oder Strg+Klick nimmt eine Note dazu oder heraus. Ziehe eine markierte Note, um alle gemeinsam zu verschieben. Ein Rand ändert die Länge aller markierten Noten. Ein einfacher Klick auf eine markierte Note behält nur diese. Mit Strg+D wiederholst du die Auswahl direkt dahinter.
 - Die Leertaste spielt alle hörbaren Spuren zusammen. Ziehe oben auf der Taktleiste einen Bereich auf und aktiviere **Loop** mit **L**. Mit **Alle Spuren** kehrst du zur Übersicht zurück. Ein Klick auf die Noten oder **Noten bearbeiten** rechts öffnet sie wieder. Läuft der Song gerade, spielt er dabei weiter, auch während du Noten änderst.
-- Das **Raster** richtet sich beim Öffnen nach der kürzesten Note der Spur, mindestens 1/8. Du kannst es jederzeit umstellen.
+- Mit **Strg+C** und **Strg+V** kopierst du markierte Noten, auch in die Piano-Roll einer anderen Spur. Sie landen an der Maus. Hast du sie in der Übersicht kopiert oder oben in die Taktleiste geklickt, landen sie am Startpunkt.
+- Das **Raster** richtet sich nach den Noten der Spur, von 1/8 bis 1/32. Es zählt, wo Noten anfangen und enden. Kommen feinere Noten dazu, zieht es mit, bis du es selbst umstellst.
 - **Schatten** legt die Noten anderer Spuren farbig in den Hintergrund. Wähle dort eine oder mehrere Spuren aus, alle oder keine.
 - In der Übersicht bearbeitest du Notenspuren wie Aufnahmen. Die Noten liegen dort in Notenclips. Ein Klick auf den Clipnamen markiert den Clip, Ziehen am Namen verschiebt ihn. Kopieren, Einfügen, Teilen, Duplizieren und Löschen funktionieren wie bei Audioclips. Neue Noten außerhalb der Clips bekommen in der Piano-Roll einen eigenen Clip. Projekte mit verschobenen oder geteilten Notenclips brauchen mindestens Songstudio 0.5.5.
 

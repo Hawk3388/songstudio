@@ -29,9 +29,15 @@ class Arrangement:
         self.clipboard = None
         # The rows and range last copied or pasted. Pasting again continues behind them.
         self.copied = None
+        # After copying in the overview a click on notes chooses the target. "copy" or "paste".
+        self.placing = None
+        # The row that was chosen by its name. Pasting there keeps the original time.
+        self.named = None
         self.view_start = 0
         self.view_span = None
         self.play_end = self.play_range = self.tap = None
+        # A marked part under the pressed mouse. Pulled up or down, it moves to another track.
+        self.marked = None
         self.drag = None
         self.clip_edges = ()
         self.row_tops = (RULER,)
@@ -54,7 +60,7 @@ class Arrangement:
                 menu.add_command(label=title, accelerator=hotkey, command=action)
             menu.add_separator()
         menu.add_command(label="Auswahl vergrößern",accelerator="Strg+E",command=self.fit_selection)
-        menu.add_checkbutton(label="An Clipgrenzen einrasten",variable=self.snap_enabled,command=self.clear_snap)
+        menu.add_checkbutton(label="An Clipgrenzen und Takt einrasten",variable=self.snap_enabled,command=self.clear_snap)
 
     def zoom_bar(self, parent):
         self.zoom_items = {}
@@ -85,12 +91,12 @@ class Arrangement:
             menu = self.track_menu
         elif x < LEFT:
             menu = self.lane_menu
-            self.selected, self.rows, self.region = i,(i,),None
+            self.selected, self.rows, self.region, self.named = i,(i,),None,i
             self.inspector()
             self.draw()
         elif not (i in self.selected_rows() and self.region and self.region[0] <= self.frame_at(x) < self.region[1]):
             self.selected, self.rows = i,(i,)
-            self.cursor, self.region = self.selection_frame(x),None
+            self.cursor, self.region, self.named = self.selection_frame(x,i),None,None
             self.inspector()
             self.draw()
         menu.tk_popup(event.x_root,event.y_root)
@@ -119,16 +125,24 @@ class Arrangement:
         tracks = list(self.tracks)
         region = self.region
         if action in ("copy", "cut"):
-            self.clipboard = schnitt.copy_range(tracks, rows, lo, hi)
+            self.clipboard = schnitt.copy_range(tracks, rows, lo, hi, action=="cut")
             notes = next((t.notes for t in self.clipboard.lanes if t.notes), ())
             self.note_copy = tuple(n.shift(-notes[0].start) for n in notes)
+            self.note_origin = (lo, lo+notes[0].start) if notes else None
             self.copied = (rows, region) if action == "copy" else None
+            self.named = None
             if action == "copy":
-                self.info("Kopiert · Klicke an die Zielstelle und drücke Strg+V.")
+                self.placing = "copy"
+                self.draw()
+                self.info("Kopiert · Klicke in die Zielspur und drücke Strg+V · Ein Klick auf den Spurnamen behält die Zeit bei.")
                 return
         if action == "paste":
             if self.copied == (rows, region):
                 lo = hi
+            elif self.clipboard.start is not None and self.named is not None and rows == (self.named,):
+                lo = hi = self.clipboard.start
+            elif lo == hi:
+                lo = hi = self.in_time(lo)
             try:
                 tracks, rows = schnitt.paste(tracks, rows, lo, hi, self.clipboard)
             except ValueError as exc:
@@ -136,6 +150,7 @@ class Arrangement:
                 return
             region = (lo, lo+self.clipboard.length)
             self.copied = (rows, region)
+            self.named = None
         elif action == "duplicate":
             first = len(tracks)
             for i in rows:
@@ -158,13 +173,30 @@ class Arrangement:
         if tuple(tracks) == self.tracks:
             self.info("An dieser Stelle gibt es nichts zu bearbeiten.")
             return
+        self.placing = action if action in ("cut", "paste") else None
         self.change(tracks, rows[0], location=(rows, region, lo))
         messages = dict(cut="Ausgeschnitten", paste="Eingefügt", delete="Gelöscht", gap="Bereich entfernt",
                         trim="Zugeschnitten", split="Clip geteilt", duplicate="Auswahl dupliziert")
-        hint = "Klicke an die Zielstelle und drücke Strg+V." if action == "cut" else "Strg+Z macht den Schritt rückgängig."
+        hint = "Klicke in die Zielspur und drücke Strg+V." if action == "cut" else "Strg+Z macht den Schritt rückgängig."
         self.info(messages[action] + " · " + hint)
         if action in ("paste", "duplicate"):
             self.reveal_row(rows[0])
+
+    def in_time(self, frame):
+        """Copied notes keep their place in the beat when put near a click."""
+        start = self.clipboard.start
+        if start is None or frame in self.clip_edges or not all(t.instrument for t in self.clipboard.lanes):
+            return frame
+        return start+self.on_beat(frame-start,start,self.clipboard.lanes[0].bpm)
+
+    def on_beat(self, delta, start, bpm):
+        """Round a shift to the finest step that is easy to hit: sixteenth, eighth, half bar, bar."""
+        if not self.snap_enabled.get():
+            return max(-start,delta)
+        beat = RATE*60/bpm
+        px = self.geometry()[1]*beat
+        step = beat*next((part for part in (.25,.5,1,2) if part*px >= SNAP_PIXELS),4)
+        return round(max(math.ceil(-start/step),round(delta/step))*step)
 
     def duration(self):
         return self.project_end
@@ -172,6 +204,7 @@ class Arrangement:
     def nudge(self, direction, extend):
         if not self.editable() or not self.tracks:
             return "break"
+        self.named = None
         step = max(1, round(1/self.geometry()[1]))
         if extend:
             lo,hi = self.region or (self.cursor,self.cursor)
@@ -236,9 +269,13 @@ class Arrangement:
             return nearest
         return None
 
-    def selection_frame(self, x):
-        edge = self.snap_edge(x)
-        return self.frame_at(x) if edge is None else edge
+    def selection_frame(self, x, row=-1):
+        """On note tracks the beat counts, so that no marked range cuts a note at its start."""
+        edge, frame = self.snap_edge(x), self.frame_at(x)
+        track = self.tracks[row] if 0 <= row < len(self.tracks) else None
+        if track and track.instrument and not any(edge in (c.offset,c.end) for c in track.clips):
+            return self.on_beat(frame,0,track.bpm)
+        return frame if edge is None else edge
 
     def clear_snap(self):
         self.board.delete("snap")
@@ -320,7 +357,7 @@ class Arrangement:
         c.create_text(LEFT+12,y+11,text="Noten einzeichnen  ›",anchor="w",fill=color,
                       font=("Segoe UI",9,"bold"),tags="clip_detail")
         c.create_text(LEFT+15,(y+HEADER_BOTTOM+bottom)/2,anchor="w",fill=SOFT,font=("Segoe UI",10),
-                      text="Klick öffnet die Piano-Roll")
+                      text="Klicke hier und drücke Strg+V" if self.placing else "Klick öffnet die Piano-Roll")
 
     def draw_clip_notes(self, clip, y, bottom, a, b, color, pitches):
         c = self.board
@@ -470,7 +507,8 @@ class Arrangement:
         if not self.editable():
             return
         self.board.focus_set()
-        self.drag = self.tap = None
+        self.drag = self.tap = self.named = self.marked = None
+        self.grab = event.x, event.y
         i = self.row_at(event.y)
         frame = self.frame_at(event.x)
         if i < 0:
@@ -490,7 +528,7 @@ class Arrangement:
         self.selected = i
         t = self.tracks[i]
         dy = self.board.canvasy(event.y)-self.row_tops[i]
-        if t.instrument and not t.clips and event.x >= LEFT and dy < HEADER_BOTTOM and not event.state & 1:
+        if self.opens_label(i, event.x, dy) and not event.state & 1:
             self.open_roll(i,clicked=True)
             return
         if event.x < LEFT:
@@ -513,26 +551,35 @@ class Arrangement:
                     return
             clips = [clip for row in self.rows for clip in self.tracks[row].clips]
             self.region = None
+            if len(self.rows) == 1:
+                self.named = i
+                if self.placing:
+                    self.info(f"„{t.name}“ gewählt · Strg+V fügt an der ursprünglichen Zeit ein.")
             if clips:
                 self.cursor = min(clip.offset for clip in clips)
                 self.region = (self.cursor, max(clip.end for clip in clips))
                 if len(self.rows) == 1:
                     self.drag = ("lane", i, event.x, self.geometry()[1])
         else:
+            if self.region and i in old_rows and self.region[0] <= frame < self.region[1] and not event.state & 1:
+                self.marked = old_rows, self.region, frame
             j,clip = self.clip_at(i, frame)
             if clip and CLIP_INSET <= dy < HEADER_BOTTOM and not event.state & 1:
-                self.rows = (i,)
-                self.region = (clip.offset, clip.end)
-                self.cursor = clip.offset
-                self.drag = ("clip", i, j, frame)
-                if t.instrument:
-                    self.info("Notenclip markiert · Ziehen verschiebt ihn · Klick auf die Noten öffnet die Piano-Roll.")
+                if self.region and i in old_rows and self.region[0] <= frame < self.region[1] and self.region != (clip.offset,clip.end):
+                    # The marked part can be dragged. A plain click marks the whole clip.
+                    self.drag = ("part", i, frame, (clip.offset,clip.end))
+                    self.rows = old_rows
+                else:
+                    self.mark_clip(i, clip.offset, clip.end)
+                    self.drag = ("clip", i, j, frame)
+                self.info("Clip markiert · Ziehen verschiebt ihn, auch auf eine andere Spur · Mit Strg entsteht eine Kopie."
+                          if not self.placing else "Clip markiert · Strg+V ersetzt ihn · Klicke daneben, um dort einzufügen.")
             elif self.opens_roll(i, frame) and not event.state & 1:
                 # A plain click opens the notes on release. Dragging marks a range as on any track.
-                self.drag = ("range", i, self.selection_frame(event.x), self.span())
+                self.drag = ("range", i, self.selection_frame(event.x,i), self.span())
                 self.tap = (event.x, event.y, frame)
             else:
-                frame = self.selection_frame(event.x)
+                frame = self.selection_frame(event.x,i)
                 anchor = frame
                 anchor_row = i
                 if event.state & 1:
@@ -544,6 +591,8 @@ class Arrangement:
                     anchor_row = old if old >= 0 else i
                 self.drag = ("range", anchor_row, anchor, self.span())
                 self.update_range(anchor_row, i, anchor, frame)
+                if self.placing and t.instrument and not event.state & 1:
+                    self.info("Zielstelle gewählt · Strg+V fügt hier ein · Doppelklick öffnet die Noten.")
         if old != i:
             self.inspector_soon()
         if old_rows != self.selected_rows():
@@ -551,13 +600,28 @@ class Arrangement:
         else:
             self.range_overlay()
             self.mark_cursor()
-        if self.drag and self.drag[0]=="range" and not self.tap:
+        if self.drag and self.drag[0]=="range" and not self.tap and not t.instrument:
             self.snap_guide(event.x)
 
     def opens_roll(self, row, frame):
-        """Notes open with one click. Empty places next to them set the start point."""
+        """Notes open with one click. Empty places next to them set the start point.
+
+        After copying, a click chooses the place to paste instead. Just pasted notes open.
+        """
         t = self.tracks[row]
-        return bool(t.instrument) and (not t.clips or self.clip_at(row,frame)[1] is not None)
+        if not t.instrument or t.clips and self.clip_at(row,frame)[1] is None:
+            return False
+        fresh = (self.placing == "paste" and self.region and row in self.selected_rows()
+                 and self.region[0] <= frame < self.region[1])
+        return not self.placing or bool(fresh)
+
+    def opens_label(self, row, x, dy):
+        """The words on an empty note track always open it."""
+        t = self.tracks[row]
+        return bool(t.instrument) and not t.clips and LEFT <= x < LEFT+150 and dy < HEADER_BOTTOM
+
+    def mark_clip(self, row, start, end):
+        self.rows, self.region, self.cursor = (row,), (start,end), start
 
     def update_range(self, row1, row2, start, end):
         self.rows = tuple(range(min(row1,row2), max(row1,row2)+1))
@@ -567,14 +631,26 @@ class Arrangement:
     def move(self, event):
         if not self.drag:
             return
+        if self.marked and self.drag[0] == "range":
+            dx, dy = abs(event.x-self.grab[0]), abs(event.y-self.grab[1])
+            if max(dx,dy) < 4:
+                return
+            if dy > dx:
+                self.rows, self.region, frame = self.marked
+                self.cursor, self.tap = self.region[0], None
+                self.drag = ("part", self.drag[1], frame, self.region)
+                self.range_overlay()
+            self.marked = None
         if self.tap:
             if max(abs(event.x-self.tap[0]),abs(event.y-self.tap[1])) < 4:
                 return
             self.tap = None
         kind, i, anchor, initial = self.drag
+        if kind != "range" and (event.y > self.board.winfo_height()-6 or event.y < 6):
+            # At the edge the tracks scroll along.
+            self.board.yview_scroll(1 if event.y > 6 else -1,"units")
         if kind == "lane":
-            target = max(0, self.cursor + round((event.x-anchor)/initial))
-            self.move_guide(i, target)
+            self.show_drop(event)
             return
         if event.x < LEFT or event.x >= self.board.winfo_width()-1:
             self.scroll_time("scroll", -1 if event.x < LEFT else 1, "units")
@@ -582,26 +658,67 @@ class Arrangement:
         frame = self.frame_at(x)
         if kind == "range":
             row = max(0,min(self.row_at(event.y),len(self.tracks)-1))
-            self.update_range(i,row,anchor,self.selection_frame(x))
+            self.update_range(i,row,anchor,self.selection_frame(x,i))
             self.range_overlay()
             self.mark_cursor()
-            self.snap_guide(x)
+            if not self.tracks[i].instrument:
+                self.snap_guide(x)
         else:
-            t = self.tracks[i]
-            clip = t.clips[anchor]
-            target = schnitt.move_clip(t,anchor,clip.offset+frame-initial).clips[anchor].offset
-            self.move_guide(i, target)
+            self.show_drop(event)
 
-    def move_guide(self, row, target):
-        x = self.x_at(target)
-        self.board.delete("move")
-        self.board.create_line(x,self.row_tops[row],x,self.row_tops[row+1],fill=ACCENT,width=2,tags="move")
-        self.info("Beginn  " + timestamp(target))
+    def dropped(self, event):
+        """Where the dragged clips land: (start, rows down, copy)."""
+        kind, i, anchor, initial = self.drag
+        lo, hi = self.region
+        rows = self.selected_rows()
+        down = max(-rows[0], max(0,min(self.row_at(event.y),len(self.tracks)))-i)
+        copy = bool(event.state & 4)
+        x = event.x if kind == "lane" else max(LEFT,min(self.board.winfo_width()-1,event.x))
+        if kind == "lane":
+            delta = round((x-anchor)/initial)
+        else:
+            delta = self.frame_at(x)-(initial if kind == "clip" else anchor)
+        if down and self.snap_enabled.get() and abs(delta)*self.geometry()[1] <= SNAP_PIXELS:
+            # Straight up or down keeps the time.
+            return lo, down, copy
+        lanes = [self.tracks[row] for row in rows]
+        if all(t.instrument for t in lanes):
+            return lo+self.on_beat(delta,lo,lanes[0].bpm), down, copy
+        at = max(0,lo+delta)
+        if down or copy:
+            for edge, start in ((self.snap_edge(self.x_at(at)),0), (self.snap_edge(self.x_at(at+hi-lo)),hi-lo)):
+                if edge is not None and edge >= start:
+                    return edge-start, down, copy
+        return at, down, copy
+
+    def show_drop(self, event):
+        lo, hi = self.region
+        kind, _, index, _ = self.drag
+        at, down, copy = self.dropped(event)
+        if kind == "clip" and not down and not copy:
+            row = self.selected
+            at = schnitt.move_clip(self.tracks[row],index,at).clips[index].offset
+        c = self.board
+        c.delete("move")
+        count = len(self.tracks)
+        for row in self.selected_rows():
+            row = min(row+down,count)
+            top = self.row_tops[row]
+            bottom = self.row_tops[row+1] if row < count else top+ROW
+            a, b = max(LEFT,self.x_at(at)), min(c.winfo_width(),self.x_at(at+hi-lo))
+            if b > a:
+                c.create_rectangle(a,top+CLIP_INSET,b,bottom-CLIP_INSET,outline=ACCENT,width=2,dash=(4,3),tags="move")
+            if self.x_at(at) >= LEFT:
+                c.create_line(a,top,a,bottom,fill=ACCENT,width=2,tags="move")
+        place = ("" if not down else "Neue Spur  ·  " if self.drag[1]+down >= count else
+                 f"„{self.tracks[self.drag[1]+down].name}“  ·  ")
+        self.info(f"{'Kopie' if copy else 'Verschieben'}  ·  {place}Beginn  {timestamp(at)}"
+                  + ("" if copy else "  ·  Strg halten kopiert"))
 
     def release(self, event):
         if not self.drag:
             return
-        kind, i, anchor, initial = self.drag
+        kind, i = self.drag[:2]
         if self.tap:
             frame, self.tap = self.tap[2], None
             self.open_roll(i,frame,True)
@@ -610,30 +727,43 @@ class Arrangement:
             self.move(event)
             old_span = self.span()
             self.drag = None
-            if self.transport.mode == "play" and not self.region:
+            if self.transport.mode == "play" and not self.region and not self.placing:
                 self.info("Startpunkt gesetzt · P oder Leertaste setzt an der pausierten Stelle fort · Stopp springt hierher."
                           if self.paused else "Startpunkt gesetzt · Die Wiedergabe läuft weiter · Ein Klick oben in die Zeitleiste springt direkt dorthin.")
             if self.span() != old_span:
                 self.draw()
         else:
-            t = self.tracks[i]
-            moved = t
-            if kind == "lane":
-                if abs(event.x - anchor) >= 3:
-                    delta = max(-self.cursor, round((event.x - anchor)/initial))
-                    moved = t.with_clips(replace(c, offset=c.offset+delta) for c in t.clips)
-                    region = (moved.clips[0].offset, moved.clips[-1].end)
-            elif abs(event.x-self.x_at(initial)) >= 3:
-                frame = self.frame_at(max(LEFT,min(self.board.winfo_width()-1,event.x)))
-                moved = schnitt.move_clip(t,anchor,t.clips[anchor].offset+frame-initial)
-                clip = moved.clips[anchor]
-                region = (clip.offset, clip.end)
-            if moved is not t:
-                tracks = list(self.tracks)
-                tracks[i] = moved
-                self.change(tracks,i,location=((i,),region,region[0]))
+            x, y = self.grab
+            if abs(event.x-x) >= 3 or abs(event.y-y) >= 6 and self.row_at(event.y) != i:
+                self.drop_clips(event)
+            elif kind == "part":
+                self.mark_clip(i, *self.drag[3])
+                self.draw()
         self.drag = None
         self.board.delete("move")
+
+    def drop_clips(self, event):
+        kind, i, index, _ = self.drag
+        lo, hi = self.region
+        rows = self.selected_rows()
+        at, down, copy = self.dropped(event)
+        try:
+            if kind == "clip" and not down and not copy:
+                moved = schnitt.move_clip(self.tracks[i],index,at)
+                at = moved.clips[index].offset
+                tracks = [*self.tracks[:i],moved,*self.tracks[i+1:]]
+            elif (at,down) == (lo,0):
+                tracks = self.tracks
+            else:
+                tracks, rows = schnitt.drop(self.tracks,rows,lo,hi,at,down,copy)
+        except ValueError as exc:
+            self.info(str(exc))
+            return
+        if tuple(tracks) == self.tracks:
+            return
+        self.placing = None
+        self.change(tracks,rows[0],location=(rows,(at,at+hi-lo),at))
+        self.info(("Kopiert" if copy else "Verschoben")+" · Strg+Z macht den Schritt rückgängig.")
 
     def double_click(self, event):
         if not self.editable():
@@ -662,13 +792,13 @@ class Arrangement:
         i = self.row_at(event.y)
         cursor = "hand2" if i < 0 and event.x >= LEFT else ""
         if 0 <= i < len(self.tracks) and event.x >= LEFT:
-            title = CLIP_INSET <= self.board.canvasy(event.y)-self.row_tops[i] < HEADER_BOTTOM
-            if self.tracks[i].instrument and not self.tracks[i].clips:
-                cursor = "hand2"
-            else:
-                _,clip = self.clip_at(i,self.frame_at(event.x))
-                cursor = "fleur" if clip and title else "hand2" if clip and self.tracks[i].instrument else "xterm"
-        if (cursor=="xterm" or i<0 and event.x>=LEFT) and not self.transport.mode:
+            dy = self.board.canvasy(event.y)-self.row_tops[i]
+            title = CLIP_INSET <= dy < HEADER_BOTTOM
+            frame = self.frame_at(event.x)
+            _,clip = self.clip_at(i,frame)
+            cursor = ("fleur" if clip and title else
+                      "hand2" if self.opens_label(i,event.x,dy) or self.opens_roll(i,frame) else "xterm")
+        if (cursor=="xterm" and not self.tracks[i].instrument or i<0 and event.x>=LEFT) and not self.transport.mode:
             self.snap_guide(event.x)
         else:
             self.clear_snap()

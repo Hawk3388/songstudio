@@ -120,6 +120,14 @@
       return best;
     }
 
+    /** On note tracks the beat counts, so that no marked range cuts a note at its start. */
+    snapAt(frame, row) {
+      const edge = this.snapFrame(frame), t = this.app.tracks[row];
+      if (!t || !t.instrument || t.clips.some(c => c.offset === edge || M.clipEnd(c) === edge)) return edge;
+      this.snapLine = null;
+      return this.app.onBeat(frame, 0, t.bpm);
+    }
+
     // ---------- Drawing ----------
     resize() {
       const ratio = root.devicePixelRatio || 1;
@@ -272,7 +280,7 @@
     drawNotes(t, y, bottom, color) {
       if (t.mute) color = "#858d96";
       this.text("Noten einzeichnen  ›", LEFT + 12, y + 11, color, 9, "bold");
-      this.text("Klick öffnet die Piano-Roll", LEFT + 15, (y + HEADER + bottom) / 2, C.SOFT, 10);
+      this.text(this.app.placing ? "Klicke hier und drücke Strg+V" : "Klick öffnet die Piano-Roll", LEFT + 15, (y + HEADER + bottom) / 2, C.SOFT, 10);
     }
 
     drawClipNotes(t, clip, y, bottom, a, b, color, pitches) {
@@ -399,6 +407,17 @@
           this.line(b, RULER, b, this.height(), "rgba(120, 187, 255, 0.6)");
         }
       }
+      if (this.target) {
+        const { rows, at, length } = this.target, tops = this.tops(), c = this.ctx;
+        const a = Math.max(LEFT, this.x(at)), b = Math.min(this.width(), this.x(at + length));
+        c.save();
+        c.strokeStyle = C.ACCENT; c.lineWidth = 2; c.setLineDash([4, 3]);
+        for (const row of rows) {
+          const top = tops[row], bottom = tops[row + 1] || top + 96;
+          if (b > a) c.strokeRect(a, top + 1, b - a, bottom - top - 3);
+        }
+        c.restore();
+      }
       if (this.snapLine != null && this.drag) {
         const x = this.x(this.snapLine);
         this.line(x, RULER, x, this.height(), C.ACCENT);
@@ -463,14 +482,16 @@
         return { kind: "header", row };
       }
       if (y < top + HEADER) {
-        if (t.instrument && !t.clips.length) return { kind: "noteStrip", row };
+        if (t.instrument && !t.clips.length && x < LEFT + 150) return { kind: "noteStrip", row };
         const frame = this.frame(x);
         const k = t.clips.findIndex(c => c.offset <= frame && frame < M.clipEnd(c));
         if (k >= 0) return { kind: "clipTitle", row, clip: k };
       }
       // Notes open with one click. Empty places next to them set the start point.
+      // After copying, a click chooses the place to paste instead. Just pasted notes open.
       const frame = this.frame(x);
-      if (t.instrument && (!t.clips.length || t.clips.some(c => c.offset <= frame && frame < M.clipEnd(c)))) return { kind: "notes", row };
+      const fresh = app.placing === "paste" && app.region && app.selectedRows().includes(row) && app.region[0] <= frame && frame < app.region[1];
+      if ((!app.placing || fresh) && t.instrument && (!t.clips.length || t.clips.some(c => c.offset <= frame && frame < M.clipEnd(c)))) return { kind: "notes", row };
       return { kind: "lane", row };
     }
 
@@ -482,6 +503,10 @@
       const hit = this.hit(x, y);
       this.canvas.setPointerCapture(e.pointerId);
       const frame = this.frame(x);
+      app.named = null;
+      // A marked part under the pressed mouse. Pulled up or down, it moves to another track.
+      const marked = app.region && !e.shiftKey && app.selectedRows().includes(hit.row) && app.region[0] <= frame && frame < app.region[1] ?
+        { kind: "part", row: hit.row, x, y, moved: false, before: app.tracks, region: app.region, rows: app.selectedRows() } : null;
       if (hit.kind === "mute" || hit.kind === "solo") {
         app.toggleFlag(hit.row, hit.kind);
         return;
@@ -509,41 +534,52 @@
         const end = M.trackEnd(t);
         app.region = end ? [M.trackStart(t), end] : null;
         if (end) app.cursor = app.region[0];
-        this.drag = { kind: "track", row: hit.row, x, original: t, moved: false, before: app.tracks };
+        app.named = hit.row;
+        if (app.region) this.drag = { kind: "track", row: hit.row, x, y, original: t, moved: false, before: app.tracks, region: app.region };
+        if (app.placing) app.info(`„${t.name}“ gewählt · Strg+V fügt an der ursprünglichen Zeit ein.`);
         app.inspector();
         this.draw();
         return;
       }
       if (hit.kind === "clipTitle") {
         const t = app.tracks[hit.row], clip = t.clips[hit.clip];
+        const [lo, hi] = app.region || [0, 0];
+        if (app.selectedRows().includes(hit.row) && lo <= frame && frame < hi && (lo !== clip.offset || hi !== M.clipEnd(clip))) {
+          // The marked part can be dragged. A plain click marks the whole clip.
+          this.drag = { kind: "part", row: hit.row, clip: hit.clip, x, y, moved: false, before: app.tracks, region: app.region };
+          app.info("Ziehen verschiebt den markierten Teil, auch auf eine andere Spur · Mit Strg entsteht eine Kopie.");
+          return;
+        }
         app.selected = hit.row; app.rows = [hit.row];
         app.region = [clip.offset, M.clipEnd(clip)];
         app.cursor = clip.offset;
         app.selectedClip = [hit.row, hit.clip];
-        this.drag = { kind: "clip", row: hit.row, clip: hit.clip, x, original: t, offset: clip.offset, moved: false, before: app.tracks };
+        this.drag = { kind: "clip", row: hit.row, clip: hit.clip, x, y, original: t, offset: clip.offset, moved: false, before: app.tracks, region: app.region };
         app.inspector();
         this.draw();
-        if (t.instrument) app.info("Notenclip markiert · Ziehen verschiebt ihn · Klick auf die Noten öffnet die Piano-Roll.");
+        app.info(app.placing ? "Clip markiert · Strg+V ersetzt ihn · Klicke daneben, um dort einzufügen." :
+          "Clip markiert · Ziehen verschiebt ihn, auch auf eine andere Spur · Mit Strg entsteht eine Kopie.");
         return;
       }
       if (hit.kind === "notes" && !e.shiftKey) {
         // A plain click opens the notes on release. Dragging marks a range as on any track.
-        this.drag = { kind: "range", anchor: this.snapFrame(frame), startRow: hit.row, tap: { x, y, row: hit.row, frame } };
+        this.drag = { kind: "range", anchor: this.snapAt(frame, hit.row), startRow: hit.row, x, y, marked, tap: { x, y, row: hit.row, frame } };
         return;
       }
       // Lane: set the playhead, shift extends, dragging marks a range.
       if (e.shiftKey && app.region && app.selectedRows().includes(hit.row)) {
         const [lo, hi] = app.region;
         const near = Math.abs(frame - lo) < Math.abs(frame - hi) ? "lo" : "hi";
-        const at = this.snapFrame(frame);
+        const at = this.snapAt(frame, hit.row);
         app.region = near === "lo" ? [Math.min(at, hi), hi] : [lo, Math.max(lo, at)];
         this.draw();
         return;
       }
-      const at = this.snapFrame(frame);
+      const at = this.snapAt(frame, hit.row);
       app.selected = hit.row; app.rows = [hit.row]; app.region = null; app.selectedClip = null;
       app.setCursor(at);
-      this.drag = { kind: "range", anchor: at, startRow: hit.row };
+      this.drag = { kind: "range", anchor: at, startRow: hit.row, x, y, marked };
+      if (app.placing && app.tracks[hit.row].instrument) app.info("Zielstelle gewählt · Strg+V fügt hier ein · Doppelklick öffnet die Noten.");
       app.inspector();
     }
 
@@ -556,15 +592,26 @@
           ["noteStrip", "notes", "mute", "solo", "ruler"].includes(hit.kind) ? "pointer" : hit.kind === "lane" ? "text" : "";
         return;
       }
-      const d = this.drag;
+      let d = this.drag;
+      if (d.marked) {
+        const dx = Math.abs(x - d.x), dy = Math.abs(y - d.y);
+        if (Math.max(dx, dy) < 4) return;
+        if (dy > dx) {
+          this.drag = d.marked;
+          app.selected = d.marked.row; app.rows = d.marked.rows; app.region = d.marked.region; app.cursor = app.region[0];
+        }
+        d.marked = null;
+        d = this.drag;
+      }
       if (d.tap) {
         if (Math.max(Math.abs(x - d.tap.x), Math.abs(y - d.tap.y)) < 4) return;
         d.tap = null;
         app.selected = d.startRow; app.selectedClip = null;
         app.inspector();
       }
+      if (d.kind !== "range" && this.dragAway(d, e, x, y)) return;
       if (d.kind === "range") {
-        const at = this.snapFrame(this.frame(Math.max(LEFT, x)));
+        const at = this.snapAt(this.frame(Math.max(LEFT, x)), d.ruler ? -1 : d.startRow);
         if (Math.abs(at - d.anchor) * app.scale < 3 && !d.started) return;
         d.started = true;
         if (!d.ruler) {
@@ -590,7 +637,10 @@
         const length = clip.stop - clip.start;
         let offset = d.offset + (x - d.x) / app.scale;
         const snapped = this.snapFrame(offset, []);
-        if (snapped !== offset) offset = snapped;
+        if (d.original.instrument) {
+          this.snapLine = null;
+          offset = d.offset + app.onBeat(offset - d.offset, d.offset, d.original.bpm);
+        } else if (snapped !== offset) offset = snapped;
         else {
           const endSnap = this.snapFrame(offset + length);
           if (endSnap !== offset + length) offset = endSnap - length;
@@ -604,12 +654,43 @@
         if (Math.abs(x - d.x) < 4 && !d.moved) return;
         d.moved = true;
         this.canvas.style.cursor = "grabbing";
-        const moved = M.shiftTrack(d.original, (x - d.x) / app.scale);
+        const delta = (x - d.x) / app.scale;
+        const moved = M.shiftTrack(d.original, d.original.instrument ? app.onBeat(delta, d.region[0], d.original.bpm) : delta);
         app.tracks = app.tracks.map((t, i) => (i === d.row ? moved : t));
         const end = M.trackEnd(moved);
         app.region = end ? [M.trackStart(moved), end] : null;
         this.draw();
       }
+    }
+
+    /** Drag to another track, or copy with Ctrl. A frame shows where the clips land. */
+    dragAway(d, e, x, y) {
+      const app = this.app, count = app.tracks.length;
+      if (!d.moved && Math.abs(x - d.x) < 3 && Math.abs(y - d.y) < 6) return true;
+      const rows = app.selectedRows(), [lo, hi] = d.region;
+      const over = this.rowAt(y), row = over === -1 ? count : over === -2 ? 0 : over;
+      const down = Math.max(-rows[0], row - d.row), copy = e.ctrlKey || e.metaKey;
+      this.target = null;
+      if (!down && !copy && d.kind !== "part") return false;
+      d.moved = true;
+      app.tracks = d.before;
+      app.region = d.region;
+      this.canvas.style.cursor = copy ? "copy" : "grabbing";
+      const delta = (x - d.x) / app.scale, lanes = rows.map(i => app.tracks[i]);
+      let at = Math.max(0, Math.round(lo + delta));
+      this.snapLine = null;
+      if (down && app.snap && Math.abs(delta) * app.scale <= SNAP) at = lo;  // straight up or down keeps the time
+      else if (lanes.every(t => t.instrument)) at = lo + app.onBeat(delta, lo, lanes[0].bpm);
+      else {
+        const start = this.snapFrame(at), end = start === at ? this.snapFrame(at + hi - lo) - hi + lo : start;
+        at = Math.max(0, end);
+      }
+      this.target = { rows: rows.map(i => Math.min(i + down, count)), at, length: hi - lo, down, copy };
+      const name = !down ? "" : row >= count ? "Neue Spur · " : `„${app.tracks[row].name}“ · `;
+      app.info(`${copy ? "Kopie" : "Verschieben"} · ${name}Beginn ${stamp(at)}${copy ? "" : " · Strg halten kopiert"}`);
+      this.edgeScroll(x);
+      this.draw();
+      return true;
     }
 
     edgeScroll(x) {
@@ -620,11 +701,37 @@
 
     up(e) {
       const cancelled = e && e.type === "pointercancel";
-      const d = this.drag;
-      this.drag = null;
+      const d = this.drag, target = this.target;
+      this.drag = this.target = null;
       this.snapLine = null;
       if (!d) return;
       const app = this.app;
+      if (target) {
+        this.canvas.style.cursor = "";
+        const { at, down, copy, length } = target;
+        try {
+          if (!cancelled && (at !== d.region[0] || down)) {
+            const { tracks, rows } = M.drop(d.before, app.selectedRows(), d.region[0], d.region[1], at, down, copy);
+            app.placing = app.named = null;
+            app.change(tracks, rows[0], { rows, region: [at, at + length], cursor: at,
+              status: `${copy ? "Kopiert" : "Verschoben"} · Strg+Z macht den Schritt rückgängig.` });
+          }
+        } catch (error) {
+          app.info(error.message);
+        }
+        this.draw();
+        return;
+      }
+      if (d.kind === "part") {
+        const clip = app.tracks[d.row].clips[d.clip];
+        if (!clip) { this.draw(); return; }
+        app.selected = d.row; app.rows = [d.row]; app.region = [clip.offset, M.clipEnd(clip)];
+        app.cursor = clip.offset; app.selectedClip = [d.row, d.clip];
+        app.updateRangeLabel();
+        app.inspector();
+        this.draw();
+        return;
+      }
       if (d.tap) {
         // The start point moves along only while nothing plays.
         if (!cancelled) {
@@ -638,7 +745,7 @@
       else if (d.kind === "range" && !d.started && app.engine.mode === "play") {
         app.info("Startpunkt gesetzt · Die Wiedergabe läuft weiter · Ein Klick oben in die Zeitleiste springt direkt dorthin.");
       }
-      if ((d.kind === "clip" || d.kind === "track") && d.moved) {
+      if ((d.kind === "clip" || d.kind === "track") && d.moved && app.region[0] !== d.region[0]) {
         const current = app.tracks;
         app.tracks = d.before;
         app.change(current, d.row, { status: d.kind === "clip" ? "Clip verschoben · Strg+Z macht den Schritt rückgängig." : "Spur verschoben · Strg+Z macht den Schritt rückgängig." });

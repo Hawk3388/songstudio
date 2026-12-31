@@ -18,13 +18,17 @@ def section(clips, left, right, shift=0):
 
 @dataclass(frozen=True)
 class Clipboard:
+    """Copied lanes. start and rows say where they come from, if that is known."""
     length: int
     lanes: tuple
+    start: int | None = None
+    rows: tuple = ()
+    cut: bool = False
 
 
-def copy_range(tracks, rows, left, right):
+def copy_range(tracks, rows, left, right, cut=False):
     return Clipboard(right-left, tuple(tracks[i].with_clips(section(tracks[i].clips, left, right, -left))
-                                       for i in rows))
+                                       for i in rows), left, tuple(rows), cut)
 
 
 def splice(track, left, right, insert=(), length=0):
@@ -32,6 +36,17 @@ def splice(track, left, right, insert=(), length=0):
     after = section(track.clips, right, None, left + length - right)
     middle = (replace(clip, offset=left+clip.offset) for clip in insert)
     return track.with_clips((*before, *middle, *after))
+
+
+def insert(track, at, source, clipboard, foreign):
+    """Insert at one place. Where the gap is large enough, later clips stay in time."""
+    end = at+clipboard.length
+    if free(track, at, end) and (foreign or not clipboard.cut):
+        return splice(track, at, end, source.clips, clipboard.length)
+    if foreign and track.instrument:
+        # Notes from another track join the ones that are already there.
+        return track.with_notes({*track.notes, *(n.shift(at) for n in source.notes)})
+    return splice(track, at, at, source.clips, clipboard.length)
 
 
 def split(track, positions):
@@ -71,6 +86,41 @@ def paste(tracks, rows, left, right, clipboard):
         if i == len(tracks) or bool(tracks[i].instrument) != bool(source.instrument):
             i = len(tracks)
             tracks.append(source.with_clips(()))
-        tracks[i] = splice(tracks[i], left, right, source.clips, clipboard.length)
+        if left == right:
+            tracks[i] = insert(tracks[i], left, source, clipboard, i not in clipboard.rows)
+        else:
+            tracks[i] = splice(tracks[i], left, right, source.clips, clipboard.length)
+        filled.append(i)
+    return tracks, tuple(filled)
+
+
+def free(track, left, right):
+    return not any(clip.offset < right and clip.end > left for clip in track.clips)
+
+
+def drop(tracks, rows, left, right, at, down, copy=False):
+    """Put a range on another place or track. Everything else stays where it is."""
+    tracks = list(tracks)
+    lanes = copy_range(tracks, rows, left, right).lanes
+    length = right-left
+    if not copy:
+        for i in rows:
+            tracks[i] = splice(tracks[i], left, right, length=length)
+    filled = []
+    for i, source in zip(rows, lanes):
+        i = min(i+down, len(tracks))
+        if i == len(tracks):
+            tracks.append(source.with_clips(()))
+        target = tracks[i]
+        if bool(target.instrument) != bool(source.instrument):
+            raise ValueError("Noten passen nur auf Notenspuren." if source.instrument else
+                             "Aufnahmen passen nur auf Audiospuren.")
+        if free(target, at, at+length):
+            tracks[i] = splice(target, at, at+length, source.clips, length)
+        elif target.instrument:
+            # Notes join the ones that are already there.
+            tracks[i] = target.with_notes({*target.notes, *(n.shift(at) for n in source.notes)})
+        else:
+            raise ValueError("Hier liegt schon eine Aufnahme. Ziehe auf eine freie Stelle.")
         filled.append(i)
     return tracks, tuple(filled)

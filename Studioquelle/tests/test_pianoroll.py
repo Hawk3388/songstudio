@@ -633,6 +633,48 @@ class RollTests(unittest.TestCase):
         self.assertEqual(grid((0,.125)),"1/32")
         self.assertEqual(grid((0,1/3),(1/3,1/3)),"Triolen")
         self.assertEqual(grid((.09,.25),(1.59,1)),"1/16")
+        # The end counts as well, and one note that lies on no grid does not spoil it.
+        self.assertEqual(grid((0,1),(1,.375)),"1/32")
+        self.assertEqual(grid((0,1),(1.125,1)),"1/32")
+        self.assertEqual(grid((0,1),(1.125,.5),(2.06,.5)),"1/32")
+        # A shortened note and the rest of a cut say nothing about it.
+        self.assertEqual(grid((0,.45),(1,.9),(2,.002)),"1/8")
+
+    def test_notes_travel_between_piano_rolls_and_refine_the_grid(self):
+        app, roll = self.app, self.roll
+        beat = RATE//2
+        roll.edit((Note(0,beat,40),Note(beat,beat+round(beat/8),43)))
+        self.assertEqual(roll.grid_box.get(),"1/32")
+        self.key("<Control-a>")
+        self.key("<Control-c>")
+        roll.leave()
+        app.track_menu.invoke("Melodie")
+        self.root.update()
+        self.roll = roll = app.roll
+        self.canvas = roll.canvas
+        self.assertEqual((app.roll.index,roll.grid_box.get()),(1,"1/8"))
+        roll.mouse_x = KEY+roll.beat_px*4+5
+        self.key("<Control-v>")
+        self.assertEqual([(n.start,n.pitch) for n in roll.notes],[(4*beat,40),(5*beat,43)])
+        self.assertEqual((roll.grid_box.get(),roll.division),("1/32",8))
+        # A grid chosen by hand stays.
+        roll.set_grid("1/4")
+        roll.edit(roll.notes+(Note(8*beat,8*beat+round(beat/8),50),))
+        self.assertEqual(roll.division,1)
+
+    def test_a_phrase_from_the_overview_keeps_its_rest_and_beat(self):
+        app, roll = self.app, self.roll
+        beat = RATE//2
+        roll.edit((Note(round(2.25*beat),3*beat,40),))
+        roll.leave()
+        app.selected, app.rows, app.region = 0,(0,),(2*beat+30,4*beat)
+        app.range_edit("copy")
+        app.cursor = 6*beat
+        app.open_roll(0)
+        self.root.update()
+        self.roll, self.canvas = app.roll, app.roll.canvas
+        self.key("<Control-v>")
+        self.assertEqual([n.start for n in app.roll.notes],[round(2.25*beat),round(6.25*beat)])
 
     def test_pause_in_the_piano_roll(self):
         app, roll = self.app, self.roll

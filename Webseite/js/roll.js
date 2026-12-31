@@ -80,7 +80,7 @@
       });
       tempo.append(this.tempo, U.el("span", "unit", "BPM"));
       bar.appendChild(tempo);
-      [wrap, this.grid] = select("Raster", Object.keys(GRIDS), v => { this.division = GRIDS[v]; this.draw(); });
+      [wrap, this.grid] = select("Raster", Object.keys(GRIDS), v => { this.division = GRIDS[v]; this.gridChosen = true; this.draw(); });
       this.grid.value = "1/16";
       bar.appendChild(wrap);
       [wrap, this.touch] = select("Anschlag", Object.keys(TOUCH), v => {
@@ -123,10 +123,14 @@
       this.quietUntil = clicked ? performance.now() + 400 : 0;
       const t = this.track();
       const curves = new Set(t.notes.map(n => JSON.stringify(n[4] || [])));
+      // Notes copied in the overview go to the start point, others to the mouse.
+      this.pasteAtHead = Boolean(this.app.noteOrigin);
+      // The grid becomes finer by itself until one is chosen.
+      this.gridChosen = false;
       this.curve = curves.size === 1 ? JSON.parse(Array.from(curves)[0]) : [];
       this.selection.clear();
       if (t.notes.length) {
-        // Fine enough for the shortest note, so that every note lies on the grid.
+        // Fine enough for every note.
         this.grid.value = M.finestGrid(t.notes, this.beat());
         this.division = GRIDS[this.grid.value];
       }
@@ -334,6 +338,11 @@
       this.selection = new Set(selection);
       this.app.changeNotes(this.row, notes, status);
       this.selection = new Set(selection.filter(n => this.track().notes.includes(n)));
+      const found = M.finestGrid(this.track().notes, this.beat());
+      if (!this.gridChosen && GRIDS[found] > this.division) {
+        this.division = GRIDS[found];
+        this.grid.value = found;
+      }
       if (status) this.say(status);
       this.draw();
     }
@@ -627,9 +636,12 @@
       if (!chosen.length) { this.say("Markiere zuerst Noten: Klick, Umschalt+Klick oder Umschalt+Ziehen."); return; }
       const first = Math.min(...chosen.map(n => n[0]));
       this.app.noteCopy = chosen.map(n => [n[0] - first, n[1] - first, ...n.slice(2)]);
-      this.app.clipboard = null;
+      // The overview pastes the same phrase as a section of a note track.
+      const copy = this.app.noteCopy, length = Math.max(...copy.map(n => n[1]));
+      this.app.clipboard = { length, lanes: [M.withContent(this.track(), [], copy)], start: first, rows: [this.row], cut: false };
+      this.app.copied = this.app.noteOrigin = null;
       this.pasteAtHead = false;
-      this.say(`${chosen.length} ${chosen.length === 1 ? "Note" : "Noten"} kopiert · Strg+V fügt an der Maus ein.`);
+      this.say(`${chosen.length} ${chosen.length === 1 ? "Note" : "Noten"} kopiert · Strg+V fügt an der Maus ein, auch in einer anderen Notenspur.`);
     }
 
     paste() {
@@ -640,6 +652,12 @@
         return;
       }
       let start = !this.mouse || this.mouse.x < KEY || this.pasteAtHead ? this.snap(this.app.cursor) : this.floor(this.frame(this.mouse.x));
+      const origin = this.app.noteOrigin;
+      if (origin && this.pasteAtHead) {
+        // The phrase keeps the rest before its first note and, moved, its place in the bar.
+        const sixteenth = this.beat() / 4;
+        start = Math.max(0, origin[1] + Math.round(Math.round((this.app.cursor - origin[0]) / sixteenth) * sixteenth));
+      }
       const step = this.step();
       const steps = Math.max(1, Math.ceil(Math.max(...copied.map(n => n[1])) / step - .01));
       const present = new Set(this.track().notes.map(n => n.join(",")));

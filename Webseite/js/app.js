@@ -3,7 +3,7 @@
 (function (root) {
   const SW = root.SW, M = SW.model, F = SW.files, U = SW.ui, B = SW.boardConst;
   const RATE = M.RATE;
-  const VERSION = "0.8.8";
+  const VERSION = "0.8.9";
   const $ = id => document.getElementById(id);
   const AUDIO_TYPES = "audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff,.webm";
   const ROLE_FILES = { Beat: "Instrumental", Gesang: "Gesang", Keyboard: "Keyboard", Melodievorlage: "Melodievorlage" };
@@ -25,7 +25,13 @@
       this.snap = true;
       this.clipboard = null;
       this.noteCopy = null;
+      // Start of the copied range and of its first note, if they come from the overview.
+      this.noteOrigin = null;
       this.copied = null;
+      // After copying in the overview a click on notes chooses the target. "copy" or "paste".
+      this.placing = null;
+      // The row that was chosen by its name. Pasting there keeps the original time.
+      this.named = null;
       this.loop = false;
       this.recordRow = null;
       this.recordPreview = null;
@@ -572,7 +578,7 @@
         if (i) edit.separator();
         for (const [label, accel, command, disabled] of group) edit.add({ label, accel, command, disabled });
       });
-      edit.add({ label: "An Clipgrenzen einrasten", checked: () => this.snap, command: () => { this.snap = !this.snap; this.info(this.snap ? "Einrasten an." : "Einrasten aus."); } });
+      edit.add({ label: "An Clipgrenzen und Takt einrasten", checked: () => this.snap, command: () => { this.snap = !this.snap; this.info(this.snap ? "Einrasten an." : "Einrasten aus."); } });
       const track = new U.Dropdown();
       track.heading("Audiodatei laden");
       for (const role of M.ROLES) track.add({ label: ROLE_FILES[role] + " …", icon: B.ROLE_ICON[role], command: () => this.loadAudio(role) });
@@ -669,7 +675,7 @@
       if (this.roll.row >= 0) return false;
       if (k === "Delete" || k === "Backspace") { this.rangeEdit("delete"); return true; }
       if (k === "Escape") {
-        this.region = null; this.rows = []; this.selectedClip = null;
+        this.region = null; this.rows = []; this.selectedClip = null; this.placing = this.named = null;
         this.updateRangeLabel(); this.board.draw();
         return true;
       }
@@ -687,6 +693,7 @@
     nudge(direction, extend) {
       if (!this.editable() || !this.tracks.length) return;
       this.stopPlayback();
+      this.named = null;
       const step = Math.max(1, Math.round(10 / this.scale));
       if (extend) {
         const [lo, hi] = this.region || [this.cursor, this.cursor];
@@ -817,6 +824,7 @@
       if (!t || !t.instrument) return;
       this.selected = row;
       this.rows = [row];
+      this.placing = this.named = null;
       $("board").style.visibility = "hidden";
       $("hscroll").style.visibility = "hidden";
       this.roll.open(row, frame, clicked);
@@ -842,11 +850,26 @@
       this.board.draw();
     }
 
+    /** Round a shift to the finest step that is easy to hit: sixteenth, eighth, half bar, bar. */
+    onBeat(delta, start, bpm) {
+      if (!this.snap) return Math.max(-start, Math.round(delta));
+      const beat = RATE * 60 / bpm;
+      const step = beat * ([.25, .5, 1, 2].find(part => part * beat * this.scale >= 8) || 4);
+      return Math.round(Math.max(Math.ceil(-start / step), Math.round(delta / step)) * step);
+    }
+
+    /** Copied notes keep their place in the beat when put near a click. */
+    inTime(frame) {
+      const { start, lanes } = this.clipboard;
+      if (M.edges(this.tracks).includes(frame) || !lanes.every(t => t.instrument)) return frame;
+      return start + this.onBeat(frame - start, start, lanes[0].bpm);
+    }
+
     rangeEdit(action) {
       if (!this.editable()) return;
       let rows = this.selectedRows();
       if (action === "paste" && !this.clipboard) {
-        this.info(this.noteCopy ? "Noten fügst du in der Piano-Roll ein. Öffne dazu die Notenspur." : "Markiere zuerst einen Bereich und kopiere ihn mit Strg+C.");
+        this.info("Markiere zuerst einen Bereich und kopiere ihn mit Strg+C.");
         return;
       }
       if (action !== "paste" && action !== "split" && (!this.region || !rows.length)) {
@@ -858,18 +881,29 @@
       let tracks = this.tracks.slice();
       let region = this.region;
       if (action === "copy" || action === "cut") {
-        this.clipboard = M.copyRange(tracks, rows, lo, hi);
+        this.clipboard = M.copyRange(tracks, rows, lo, hi, action === "cut");
         const notes = this.clipboard.lanes.find(l => l.notes.length);
         this.noteCopy = notes ? notes.notes.map(n => [n[0] - notes.notes[0][0], n[1] - notes.notes[0][0], ...n.slice(2)]) : null;
+        this.noteOrigin = notes ? [lo, lo + notes.notes[0][0]] : null;
+        this.named = null;
         this.copied = action === "copy" ? { rows: rows.join(","), region: region.join(",") } : null;
         this.copiedHead = false;
-        if (action === "copy") { this.info("Kopiert · Klicke an die Zielstelle und drücke Strg+V."); return; }
+        if (action === "copy") {
+          this.placing = "copy";
+          this.board.draw();
+          this.info("Kopiert · Klicke in die Zielspur und drücke Strg+V · Ein Klick auf den Spurnamen behält die Zeit bei.");
+          return;
+        }
       }
       if (action === "paste") {
         if (this.copied && this.copied.rows === rows.join(",") && region && this.copied.region === region.join(",")) {
           lo = hi;
         } else if (this.copied && !this.copiedHead && !region && rows.join(",") === this.copied.rows) {
           lo = hi = Number(this.copied.region.split(",")[1]);
+        } else if (this.named != null && rows.length === 1 && rows[0] === this.named) {
+          lo = hi = this.clipboard.start;
+        } else if (lo === hi) {
+          lo = hi = this.inTime(lo);
         }
         try {
           const result = M.paste(tracks, rows, lo, hi, this.clipboard);
@@ -880,6 +914,7 @@
           return;
         }
         region = [lo, lo + this.clipboard.length];
+        this.named = null;
         this.copied = { rows: rows.join(","), region: region.join(",") };
         this.copiedHead = false;
       } else if (action === "duplicate") {
@@ -902,9 +937,10 @@
         this.info("An dieser Stelle gibt es nichts zu bearbeiten.");
         return;
       }
+      this.placing = action === "cut" || action === "paste" ? action : null;
       const messages = { cut: "Ausgeschnitten", paste: "Eingefügt", delete: "Gelöscht", gap: "Bereich entfernt",
         trim: "Zugeschnitten", split: "Clip geteilt", duplicate: "Auswahl dupliziert" };
-      const hint = action === "cut" ? "Klicke an die Zielstelle und drücke Strg+V." : "Strg+Z macht den Schritt rückgängig.";
+      const hint = action === "cut" ? "Klicke in die Zielspur und drücke Strg+V." : "Strg+Z macht den Schritt rückgängig.";
       this.change(tracks, rows[0], { rows, region, cursor: lo, status: messages[action] + " · " + hint });
       if (action === "paste" || action === "duplicate") { this.board.reveal(rows[0]); this.board.draw(); }
     }
@@ -1362,7 +1398,7 @@
         this.undoStack = []; this.redoStack = [];
         this.assets = new Map();
         this.engine.forget(new Set());
-        this.clipboard = null; this.noteCopy = null;
+        this.clipboard = null; this.noteCopy = null; this.placing = this.named = null;
         this.apply([], -1, { rows: [], region: null, cursor: 0, name: "Neuer Song", status: "Sitzung gelöscht." });
         await SW.store.clear().catch(() => {});
       }, "danger small");

@@ -61,19 +61,28 @@ class Note:
 
 
 def finest_grid(notes, beat):
-    """The coarsest grid from 1/8 on that holds every note, down to the shortest one."""
-    if not notes:
+    """The coarsest grid from 1/8 on that holds every note, its start as well as its end."""
+    # Cutting can leave slivers of a note. They say nothing about the grid.
+    spans = [(n.start/beat, n.end/beat) for n in notes if n.end-n.start >= .04*beat]
+    if not spans:
         return "1/8"
-    shortest = min(n.end-n.start for n in notes)/beat
-    def placed(steps):
-        return all(abs(n.start/beat*steps-round(n.start/beat*steps)) < .04 for n in notes)
-    # Notes on the beat alone say nothing about triplets.
-    triplets = abs(shortest*3-1) < .1 or not placed(1)
+    def on(at, steps, slack):
+        return abs(at-round(at*steps)/steps) < slack
+    shortest = min(b-a for a, b in spans)
     # A note played a little short still belongs to its grid.
-    fits = [(name, placed(steps)) for name, steps in (("1/8",2),("Triolen",3),("1/16",4),("1/32",8))
-            if shortest*steps >= .6 and (steps != 3 or triplets)]
-    # Freely moved clips lie on no grid. Then the length of the shortest note decides.
-    return next((name for name, held in fits if held), next((name for name, _ in fits if name != "Triolen"), "1/32"))
+    fine = next((steps for steps in (2,4) if shortest*steps >= .6), 8)
+    starts = [a for a, _ in spans if on(a,8,.015) or on(a,3,.015)]
+    if 2*len(starts) < len(spans):
+        # Freely moved clips lie on no grid. Then the length of the shortest note decides.
+        starts = []
+    # An end counts only right on a line. Other ends are just a matter of playing.
+    points = starts+[b for _, b in spans if starts and (on(b,8,.004) or on(b,3,.004))]
+    straight = [p for p in points if on(p,8,.015) and not on(p,1,.015)]
+    if shortest*3 >= .6 and sum(not on(p,8,.015) for p in points) > len(straight):
+        return "Triolen"
+    for steps in (2,4,8):
+        if steps >= fine and all(on(p,steps,.015) for p in straight):
+            return {2:"1/8", 4:"1/16", 8:"1/32"}[steps]
 
 
 def retime(notes, old, new):

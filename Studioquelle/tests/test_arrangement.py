@@ -553,6 +553,144 @@ class ArrangementTests(unittest.TestCase):
         app.roll.leave()
         self.assertIsNone(app.roll)
 
+    def notes_app(self):
+        """Piano with quarter notes at 120 BPM, an empty track and one with other notes."""
+        from instrumente import Note
+        app, beat = self.studio, RATE//2
+        piano = Track.instrument_track("Klavier","Pluck").with_notes(
+            [Note(i*beat,i*beat+beat//2,60+i) for i in range(8)])
+        keys = Track.instrument_track("E-Piano","E-Piano")
+        bass = Track.instrument_track("Bass 1","Bass").with_notes([Note(0,beat,40),Note(12*beat,13*beat,43)])
+        app.reset_project((piano,keys,bass,app.tracks[0]),None)
+        self.root.update_idletasks()
+        self.addCleanup(lambda:app.roll and app.roll.leave())
+        def click(x, row, dy=50, dx=0, to=None, state=0):
+            y = app.row_tops[row]+dy-app.board.canvasy(0)
+            end = y if to is None else app.row_tops[to]+dy-app.board.canvasy(0)
+            app.press(SimpleNamespace(x=x,y=y,state=state))
+            app.move(SimpleNamespace(x=x+dx,y=end,state=state))
+            app.release(SimpleNamespace(x=x+dx,y=end,state=state))
+        return app, beat, click
+
+    def test_a_marked_part_is_pasted_on_another_note_track(self):
+        app, beat, click = self.notes_app()
+        def mark():
+            app.selected, app.rows, app.region, app.cursor = 0,(0,),(2*beat,4*beat),2*beat
+            app.range_edit("copy")
+        # After copying a click on a note track chooses the place, even on the empty one.
+        mark()
+        click(app.x_at(4*beat)+3,1)
+        self.assertIsNone(app.roll)
+        self.assertEqual(app.selected,1)
+        app.range_edit("paste")
+        self.assertEqual([(n.start,n.pitch) for n in app.tracks[1].notes],[(4*beat,62),(5*beat,63)])
+        self.assertEqual(app.tracks[1].instrument,"E-Piano")
+        self.assertEqual(len(app.tracks),4)
+        # The pasted notes open with one click, all others keep choosing a place.
+        self.assertFalse(app.opens_roll(2,beat//2))
+        click(app.x_at(4.5*beat),1)
+        self.assertIsNotNone(app.roll)
+        app.roll.leave()
+        self.assertTrue(app.opens_roll(2,beat//2))
+        # A click on the name keeps the original time. Notes that are there stay.
+        mark()
+        click(100,2,20)
+        app.range_edit("paste")
+        self.assertEqual([n.start for n in app.tracks[2].notes],[0,2*beat,3*beat,12*beat])
+        mark()
+        click(app.x_at(0)+2,2)
+        app.range_edit("paste")
+        self.assertEqual([n.start for n in app.tracks[2].notes],[0,0,beat,2*beat,3*beat,12*beat])
+        # Escape ends choosing a place.
+        mark()
+        app.escape()
+        click(app.x_at(beat//2),0)
+        self.assertIsNotNone(app.roll)
+
+    def test_dragging_between_tracks_locks_to_the_beat(self):
+        app, beat, click = self.notes_app()
+        before = app.tracks
+        # Straight down keeps the time, even a few pixels beside it.
+        click(app.x_at(beat),0,9,dx=5,to=1)
+        self.assertEqual([n.start for n in app.tracks[1].notes],[i*beat for i in range(8)])
+        self.assertEqual((len(app.tracks[0].notes),app.tracks[1].instrument,app.rows),(0,"E-Piano",(1,)))
+        app.undo()
+        self.assertEqual(app.tracks,before)
+        # Ctrl copies. Sideways the notes stay on the grid.
+        click(app.x_at(beat),0,9,dx=app.x_at(4*beat)-app.x_at(0)+3,to=1,state=4)
+        self.assertEqual(app.tracks[0],before[0])
+        self.assertEqual([n.start for n in app.tracks[1].notes],[(i+4)*beat for i in range(8)])
+        app.undo()
+        click(app.x_at(beat),0,9,dx=app.x_at(4*beat)-app.x_at(0)+3)
+        self.assertEqual(app.tracks[0].notes[0].start,4*beat)
+        app.undo()
+        # Only the marked part moves. A plain click on it marks the whole clip.
+        app.selected, app.rows, app.region = 0,(0,),(2*beat,4*beat)
+        click(app.x_at(3*beat),0,9,to=1)
+        self.assertEqual([[n.start//beat for n in t.notes] for t in app.tracks[:2]],[[0,1,4,5,6,7],[2,3]])
+        app.undo()
+        app.selected, app.rows, app.region = 0,(0,),(2*beat,4*beat)
+        click(app.x_at(3*beat),0,9)
+        self.assertEqual(app.region,(app.tracks[0].clips[0].offset,app.tracks[0].clips[0].end))
+        self.assertEqual(app.tracks,before)
+        # On other notes both sound. On a recording nothing changes.
+        click(app.x_at(beat),0,9,to=2)
+        self.assertEqual(len(app.tracks[2].notes),10)
+        app.undo()
+        click(app.x_at(beat),0,9,to=3)
+        self.assertEqual(app.tracks,before)
+        self.assertIn("Notenspuren",app.status["text"])
+        # Below the last track a new one appears. The name drags the whole track.
+        y = app.row_tops[-1]+20-app.board.canvasy(0)
+        app.press(SimpleNamespace(x=100,y=app.row_tops[0]+20-app.board.canvasy(0),state=4))
+        app.move(SimpleNamespace(x=100,y=y,state=4))
+        app.release(SimpleNamespace(x=100,y=y,state=4))
+        self.assertEqual(len(app.tracks),5)
+        self.assertEqual(app.tracks[4].notes,before[0].notes)
+        self.assertFalse(app.board.find_withtag("move"))
+
+    def test_a_marked_part_can_be_pulled_down_anywhere(self):
+        app, beat, click = self.notes_app()
+        app.selected, app.rows, app.region = 0,(0,),(2*beat,4*beat)
+        click(app.x_at(3*beat),0,50,dx=4,to=1)
+        self.assertEqual([[n.start//beat for n in t.notes] for t in app.tracks[:2]],[[0,1,4,5,6,7],[2,3]])
+        app.undo()
+        # Sideways a new range starts, and a click still opens the notes.
+        app.selected, app.rows, app.region = 0,(0,),(0,4*beat)
+        click(app.x_at(beat),0,50,dx=app.x_at(beat)-app.x_at(0))
+        self.assertEqual(app.region,(beat,2*beat))
+        click(app.x_at(1.5*beat),0,50)
+        self.assertIsNotNone(app.roll)
+
+    def test_a_range_on_notes_starts_on_the_beat(self):
+        app, beat, click = self.notes_app()
+        click(app.x_at(2*beat)+3,0,dx=app.x_at(2*beat)-app.x_at(0)-2)
+        self.assertEqual(app.region,(2*beat,4*beat))
+        app.range_edit("cut")
+        self.assertEqual([n.end-n.start for n in app.clipboard.lanes[0].notes],[beat//2]*2)
+        app.undo()
+        app.snap_enabled.set(False)
+        self.addCleanup(app.snap_enabled.set,True)
+        click(app.x_at(2*beat)+3,0,dx=40)
+        self.assertNotEqual(app.region[0],2*beat)
+
+    def test_a_recording_moves_only_to_a_free_place(self):
+        app = self.studio
+        t = app.tracks[0]
+        other = Track.empty("Leer",2)
+        app.reset_project((t,t,other),None)
+        self.root.update_idletasks()
+        before = app.tracks
+        x = app.x_at(t.offset+t.length//2)
+        def drag(to):
+            app.press(SimpleNamespace(x=x,y=app.row_tops[0]+9-app.board.canvasy(0),state=0))
+            app.release(SimpleNamespace(x=x+2,y=app.row_tops[to]+9-app.board.canvasy(0),state=0))
+        drag(1)
+        self.assertEqual(app.tracks,before)
+        self.assertIn("freie Stelle",app.status["text"])
+        drag(2)
+        self.assertEqual((app.tracks[0].clips,app.tracks[2].offset),((),t.offset))
+
     def drain(self):
         app = self.studio
         while app.rendering:
