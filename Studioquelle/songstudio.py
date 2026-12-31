@@ -136,6 +136,7 @@ class Studio(Arrangement):
                    "<Control-Key-1>": lambda: self.zoom(.5), "<Control-Key-3>": lambda: self.zoom(2),
                    "<Control-Key-2>": lambda: self.set_view(self.cursor-5*RATE,10*RATE),
                    "<l>": self.toggle_loop, "<p>": self.pause, "<Control-f>": self.fit_project, "<Control-e>": self.fit_selection, "<r>": self.record}
+        self.root.bind("<Button>",self.regain,add="+")
         for _, _, key, action in self.commands:
             if key:
                 actions["<Control-"+key+">"] = action
@@ -165,6 +166,14 @@ class Studio(Arrangement):
             if key[-2].isalpha() and key[-3] in "<-":
                 # With Caps Lock on, Tk reports the other case for the same key.
                 self.root.bind(key[:-2]+key[-2].swapcase()+">", handler)
+
+    def regain(self, _):
+        """Whoever clicks into the window also types there, even if Tk has lost track of it."""
+        try:
+            if self.root.focus_get() is None:
+                (self.root.focus_lastfor() or self.root).focus_force()
+        except KeyError:
+            pass  # The list of a combobox has it.
 
     def escape(self):
         if self.transport.mode or self.pending:
@@ -409,7 +418,10 @@ class Studio(Arrangement):
         row = len(self.tracks)
         self.change(self.tracks+(t,),row,((row,),None,self.cursor))
         self.board.yview_moveto(1)
+        placing = self.placing
         self.open_roll(row)
+        # Copied before: back in the overview a click still chooses where to paste.
+        self.placing = placing
 
     def load_sample(self, row=None):
         """Import a short sound for the piano roll. Without a row it gets a new note track."""

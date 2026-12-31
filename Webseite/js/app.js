@@ -788,7 +788,10 @@
         instrument: { Bass: "Bass", Drums: "Kick" }[kind] || "E-Piano", bpm });
       const row = this.tracks.length;
       this.change(this.tracks.concat([track]), row, { rows: [row], status: `${kind}-Spur hinzugefügt.` });
+      const placing = this.placing;
       this.openRoll(row);
+      // Copied before: back in the overview a click still chooses where to paste.
+      this.placing = placing;
     }
 
     async rename(row) {

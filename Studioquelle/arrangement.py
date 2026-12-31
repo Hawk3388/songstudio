@@ -122,6 +122,7 @@ class Arrangement:
             self.info("Klicke auf einen Clipnamen oder ziehe in der Spur, um etwas zu markieren.")
             return
         lo, hi = self.region or (self.cursor, self.cursor)
+        wanted = rows
         tracks = list(self.tracks)
         region = self.region
         if action in ("copy", "cut"):
@@ -179,6 +180,8 @@ class Arrangement:
                         trim="Zugeschnitten", split="Clip geteilt", duplicate="Auswahl dupliziert")
         hint = "Klicke in die Zielspur und drücke Strg+V." if action == "cut" else "Strg+Z macht den Schritt rückgängig."
         self.info(messages[action] + " · " + hint)
+        if action == "paste" and wanted and wanted[0] not in rows:
+            self.info("Noten und Aufnahmen brauchen eigene Spuren · Unten auf einer neuen Spur eingefügt.")
         if action in ("paste", "duplicate"):
             self.reveal_row(rows[0])
 

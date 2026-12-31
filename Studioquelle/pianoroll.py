@@ -861,6 +861,7 @@ class PianoRoll(tk.Frame):
             self.hint.config(text="Markiere zuerst Noten und kopiere sie mit Strg+C." if not self.app.clipboard else
                              "In die Piano-Roll passen nur Noten. Füge Aufnahmen in der Übersicht ein.")
             return
+        self.app.placing = None
         origin = self.app.note_origin
         if origin and self.paste_at_head:
             # The phrase keeps the rest before its first note and, moved, its place in the bar.

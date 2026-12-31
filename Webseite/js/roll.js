@@ -652,6 +652,7 @@
         return;
       }
       let start = !this.mouse || this.mouse.x < KEY || this.pasteAtHead ? this.snap(this.app.cursor) : this.floor(this.frame(this.mouse.x));
+      this.app.placing = null;
       const origin = this.app.noteOrigin;
       if (origin && this.pasteAtHead) {
         // The phrase keeps the rest before its first note and, moved, its place in the bar.

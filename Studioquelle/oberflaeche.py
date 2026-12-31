@@ -214,8 +214,10 @@ class Dropdown(tk.Menu):
             win, self.popup = self.popup, None
             self.rows = {}
             win.grab_release()
-            win.destroy()
+            # Hand the keyboard back first. Once the window that holds it is destroyed,
+            # Tk no longer knows that the program has it, and every key is lost.
             self.master.focus_set()
+            win.destroy()
 
 
 class Compare(tk.Frame):
@@ -297,6 +299,11 @@ class Window(tk.Toplevel):
         self.destroy()
 
     def destroy(self):
+        try:
+            # Before the window goes, see Dropdown.dismiss().
+            (self.parent.focus_lastfor() or self.parent).focus_set()
+        except (tk.TclError, KeyError):
+            pass
         super().destroy()
         try:
             if self.previous and int(self.tk.call("winfo", "exists", self.previous)):

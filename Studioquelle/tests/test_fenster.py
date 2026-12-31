@@ -114,6 +114,53 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(root.state(),"normal")
 
     @unittest.skipUnless(sys.platform=="win32","nur unter Windows")
+    def test_the_keyboard_comes_back_after_menus_and_dialogs(self):
+        """Never force the focus here after the start: exactly that would hide a lost keyboard."""
+        from oberflaeche import Window
+        app, root = self.app, self.root
+        app.reset_project(song(),None)
+        root.focus_force()
+        root.update()
+        def pick(menu, title):
+            menu.open(app.track_menu.master)
+            root.update()
+            menu.choose(next(i for i in menu.rows if menu.entrycget(i,"label").strip() == title))
+            root.update()
+        def click(x, row):
+            for event in ("<Button-1>","<ButtonRelease-1>"):
+                app.board.event_generate(event,x=round(x),y=round(app.row_tops[row]+9-app.board.canvasy(0)))
+            root.update()
+        def key(name):
+            holder = root.focus_get()
+            self.assertIsNotNone(holder,"Die Tastatur ist verloren")
+            holder.event_generate(name)
+            root.update()
+        app.track_menu.open()
+        root.update()
+        app.track_menu.dismiss()
+        self.assertIsNotNone(root.focus_get())
+        dialog = Window(root,"Test")
+        dialog.present()
+        dialog.dismiss()
+        self.assertIsNotNone(root.focus_get())
+        # A new track from the menu, back to the overview, copy a clip and paste it there.
+        pick(app.track_menu,"Melodie")
+        app.roll.leave()
+        root.update()
+        click(app.x_at(RATE//2),0)
+        key("<Control-c>")
+        click(90,2)
+        key("<Control-v>")
+        self.assertEqual(app.tracks[2].notes,app.tracks[0].notes)
+        # Even if Tk has lost track of the keyboard, a click brings it back.
+        other = tk.Toplevel(root)
+        other.focus_force()
+        root.update()
+        other.destroy()
+        root.update()
+        click(app.x_at(RATE//2),0)
+        self.assertIs(root.focus_get(),app.board)
+
     def test_new_areas_get_the_background_instead_of_black(self):
         user = ctypes.WinDLL("user32")
         user.GetClassLongPtrW.argtypes, user.GetClassLongPtrW.restype = (wintypes.HWND,ctypes.c_int), ctypes.c_void_p

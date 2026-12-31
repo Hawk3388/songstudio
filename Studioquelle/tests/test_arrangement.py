@@ -607,6 +607,23 @@ class ArrangementTests(unittest.TestCase):
         click(app.x_at(beat//2),0)
         self.assertIsNotNone(app.roll)
 
+    def test_copy_first_then_add_the_track(self):
+        app, beat, click = self.notes_app()
+        app.selected, app.rows, app.region, app.cursor = 0,(0,),(2*beat,4*beat),2*beat
+        app.range_edit("copy")
+        app.add_instrument("Klavier")
+        app.roll.leave()
+        self.root.update_idletasks()
+        click(app.x_at(6*beat),4)
+        self.assertIsNone(app.roll)
+        app.range_edit("paste")
+        self.assertEqual([n.start for n in app.tracks[4].notes],[6*beat,7*beat])
+        # Notes on a recording go to a track of their own, and the app says so.
+        app.selected, app.rows, app.region = 3,(3,),None
+        app.range_edit("paste")
+        self.assertEqual(len(app.tracks),6)
+        self.assertIn("neuen Spur",app.status["text"])
+
     def test_dragging_between_tracks_locks_to_the_beat(self):
         app, beat, click = self.notes_app()
         before = app.tracks
