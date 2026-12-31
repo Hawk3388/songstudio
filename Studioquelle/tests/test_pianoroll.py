@@ -131,16 +131,29 @@ class InstrumentTests(unittest.TestCase):
                 self.assertGreater(last,.75*first)
                 self.assertLess(np.max(abs(note[:30])),.01)
 
-    def test_drums_ring_out_however_short_the_tile_is(self):
-        for sound in ("Kick","Clap","Hi-Hat","Hi-Hat offen"):
+    def test_every_sound_stops_with_its_tile(self):
+        def heard(sound, seconds):
+            """Seconds until the sound stays 35 dB below its peak."""
+            pitch = 36 if sound in BASSES else 60
+            audio = instrumente.synthesize(sound,(Note(0,round(seconds*RATE),pitch),),(55,40,0))
+            level = np.sqrt([np.mean(part**2) for part in np.array_split(audio,max(1,len(audio)//441))])
+            return np.nonzero(level > level.max()*10**(-35/20))[0][-1]*.01
+        for sound in SOUNDS+OLD_SOUNDS:
             with self.subTest(sound=sound):
-                short, long = (instrumente.synthesize(sound,(Note(0,n,60),),(55,40,0)) for n in (900,RATE))
-                n = min(len(short),len(long))
-                np.testing.assert_allclose(short[:n],long[:n],atol=.02)
-                self.assertGreater(len(short),4000)
+                self.assertLess(heard(sound,.1),.1+(.45 if sound in ("Fläche","Crash") else .25))
+                if sound != "Hi-Hat":  # it is over sooner than any tile
+                    self.assertLess(heard(sound,.05),heard(sound,.4)-.05)
+
+    def test_drums_begin_alike_and_decay_by_themselves(self):
+        for sound, tile in (("Kick",.1),("Clap",.1),("Hi-Hat",.03),("Hi-Hat offen",.1),("Crash",.8)):
+            with self.subTest(sound=sound):
+                n = round(tile*RATE)
+                short, long, more = (instrumente.synthesize(sound,(Note(0,length,60),),(55,ring,0))
+                                     for length, ring in ((n,40),(4*RATE,40),(4*RATE,80)))
+                np.testing.assert_allclose(short[:n],long[:n],atol=1e-6)
                 self.assertLess(np.argmax(abs(short).max(axis=1)),.1*RATE)
-                more = instrumente.synthesize(sound,(Note(0,900,60),),(55,80,0))
-                self.assertGreater(len(more),1.8*len(short)-900)
+                self.assertLess(np.std(long[3*RATE:4*RATE]),.02*np.std(long[:n]))
+                self.assertGreater(np.sum(more**2),1.2*np.sum(long**2))
 
     def test_a_crash_stops_with_its_tile(self):
         def level(audio, seconds):

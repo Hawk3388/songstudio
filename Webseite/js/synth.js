@@ -18,19 +18,19 @@
   const opened = (bright, vel) => Math.pow(2, (bright - 55) / 20 + (vel - 96) / 42);
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-  // Drums ring out in full however short the tile is. Seconds at the default decay.
+  // Drums decay by themselves, however long the tile is. Seconds at the default decay.
   const DRUMS = { "Kick": .42, "Clap": .45, "Hi-Hat": .12, "Hi-Hat offen": .5, "Crash": 2.6 };
-  // These are damped when their tile ends. Seconds of the damping at the default decay.
-  const DAMPED = { "Crash": .5 };
+  // A tile that ends earlier damps them. Seconds of the damping at the default decay.
+  const DAMPED = { "Kick": .2, "Clap": .16, "Hi-Hat": .06, "Hi-Hat offen": .16, "Crash": .5 };
   const drumBuffers = new Map();
 
   /** Release in seconds for each sound, scaled by "Ausklang" (0 to 100, default 40). */
   function release(sound, timbre) {
     // Same curve as Studioquelle/instrumente.synthesize for an imported sound.
     if (sound === M.CUSTOM) return .045 + 1.35 * Math.pow(timbre[1] / 100, 2);
-    if (DRUMS[sound]) return (DAMPED[sound] || DRUMS[sound]) * Math.pow(2, (timbre[1] - 40) / 40);
-    const base = { "808 Slide": .1, "Bläser": .16, "Riser": .05, "Bass": .06, "808": .12, "E-Bass": .08, "Pick-Bass": .07, "Klavier": .3, "E-Piano": .35, "Wurli": .25,
-      "Gitarre": .3, "E-Gitarre": .22, "Zerrgitarre": .13, "Pluck": .25, "Fläche": .9 }[sound] || .2;
+    if (DAMPED[sound]) return DAMPED[sound] * Math.pow(2, (timbre[1] - 40) / 40);
+    const base = { "808 Slide": .1, "Bläser": .16, "Riser": .05, "Bass": .06, "808": .12, "E-Bass": .08, "Pick-Bass": .07, "Klavier": .3, "E-Piano": .15, "Wurli": .25,
+      "Gitarre": .3, "E-Gitarre": .22, "Zerrgitarre": .13, "Pluck": .25, "Fläche": .42 }[sound] || .2;
     return base * Math.pow(2, (timbre[1] - 40) / 22);
   }
 
@@ -371,11 +371,9 @@
     g.gain.value = vel / 96;
     src.connect(g).connect(out);
     src.start(when);
-    if (DAMPED[sound]) {
-      const rel = release(sound, timbre);
-      g.gain.setValueCurveAtTime(Float32Array.from({ length: 65 }, (_, i) => vel / 96 * Math.pow(1 - i / 64, 2) * Math.exp(-2.2 * i / 64)), end, rel);
-      src.stop(end + rel);
-    }
+    const rel = release(sound, timbre);
+    g.gain.setValueCurveAtTime(Float32Array.from({ length: 65 }, (_, i) => vel / 96 * Math.pow(1 - i / 64, 2) * Math.exp(-2.2 * i / 64)), end, rel);
+    src.stop(end + rel);
   }
 
   /** The recordings of the piano, fetched once when a track first needs them. */

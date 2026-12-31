@@ -11,10 +11,10 @@ from pegel import RATE, resample
 
 BLOCK = 2**15  # fits the processor cache, yet several threads do not hold each other up
 STEPS = 48
-# Drums ring out in full however short the tile is. Seconds at the default decay.
+# Drums decay by themselves, however long the tile is. Seconds at the default decay.
 DRUMS = {"Kick":.42, "Clap":.45, "Hi-Hat":.12, "Hi-Hat offen":.5, "Crash":2.6}
-# These are damped when their tile ends. Seconds of the damping at the default decay.
-DAMPED = {"Crash":.5}
+# A tile that ends earlier damps them. Seconds of the damping at the default decay.
+DAMPED = {"Kick":.2, "Clap":.16, "Hi-Hat":.06, "Hi-Hat offen":.16, "Crash":.5}
 SOUNDS = ("Bass","808","808 Slide","Pluck","Fläche","Bläser","Riser","E-Gitarre","Zerrgitarre")+tuple(DRUMS)
 
 STEREO = ("Pluck","Fläche","Bläser","Riser","E-Gitarre","Zerrgitarre","Clap","Crash")
@@ -297,7 +297,7 @@ def riser(hz, t, brightness, velocity, hold):
 
 def drum(sound, pitch, frames, brightness, velocity, release):
     """A one-shot. C4 is the natural pitch, "Ausklang" stretches the decay."""
-    ring = release/(DAMPED.get(sound,DRUMS[sound])*RATE) if release else 1
+    ring = release/(DAMPED[sound]*RATE) if release else 1
     t = np.arange(min(frames,round(DRUMS[sound]*ring*RATE)))/RATE
     pitched = 2**((pitch-60)/12)
     tone = opened(brightness,velocity)

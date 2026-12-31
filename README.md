@@ -46,7 +46,7 @@ Die Klangauswahl enthält das, was man für einen kompletten Song braucht:
 
 - **Bass:** **808** beginnt mit einem kurzen Tonhöhenabfall und klingt danach langsam aus. **Bass** ist ein runder, gehaltener Synthbass.
 - **Melodie:** **Klavier** (echter Flügel), **E-Piano**, **Gitarre** (Nylonsaiten), **E-Gitarre** (clean), **Zerrgitarre** (E-Gitarre mit verzerrtem Verstärker), **Pluck** (kurzer, breiter Synthesizerton), **Fläche** (schwillt an, für lange Akkorde) und **Bläser** (rutschen kurz in den Ton, für Riffs).
-- **Drums und Effekte:** **Kick**, **Clap** und **Hi-Hat** klingen immer ganz aus, egal wie kurz die Note ist. **Crash** klingt so lange wie seine Note und wird dann weich gestoppt. Für ein langes Ausklingen ziehe die Note länger. In Originalhöhe spielen sie auf C4. Lege für jeden Schlagzeugklang eine eigene Spur an, über **Spur hinzufügen → Drums**.
+- **Drums und Effekte:** **Kick**, **Clap**, **Hi-Hat** und **Crash** klingen von selbst aus. Ist die Note vorher zu Ende, werden sie dort weich gestoppt. Soll ein Schlag länger ausklingen, ziehe die Note länger. In Originalhöhe spielen sie auf C4. Lege für jeden Schlagzeugklang eine eigene Spur an, über **Spur hinzufügen → Drums**.
 
 E-Bass, Pick-Bass, Wurli, Riser, 808 Slide und Hi-Hat offen stehen nicht mehr in der Auswahl. Ältere Projekte spielen sie unverändert. Projekte mit 808 Slide, Bläser oder einem Klang aus Drums und Effekte lassen sich mit Version 0.6.1 und älter nicht öffnen. Projekte mit E-Gitarre oder Zerrgitarre lassen sich mit Version 0.8.2 und älter nicht öffnen, Projekte mit Klavier nicht mit 0.8.5 und älter.
 
