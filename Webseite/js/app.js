@@ -89,7 +89,7 @@
     /** Where the next playback starts. */
     startPoint() { return this.region && this.region[1] > this.region[0] ? this.region[0] : this.cursor; }
 
-    editable() { return !this.busy && this.engine.mode !== "record"; }
+    editable() { return !this.busy && !this.recordStarting && this.engine.mode !== "record"; }
 
     selectedRows() {
       return this.rows.length ? this.rows.filter(i => i < this.tracks.length) : this.selected >= 0 && this.selected < this.tracks.length ? [this.selected] : [];
@@ -149,6 +149,7 @@
     }
 
     apply(tracks, selected, options = {}) {
+      this.sliding = null;
       this.tracks = tracks;
       this.selected = selected < tracks.length ? selected : tracks.length - 1;
       if (options.rows) this.rows = options.rows.filter(i => i < tracks.length);
@@ -296,26 +297,32 @@
     }
 
     // ---------- Inspector ----------
-    /** The notes or audio clips the curve in the side panel is for, and what to call them. */
+    /** What the curve in the side panel is for: marked notes in the piano roll, else places in blocks. */
     curveTarget() {
       const t = this.tracks[this.selected];
       if (!t) return null;
-      const parts = this.selection().filter(p => p[0] === this.selected);
-      if (!t.instrument) {
-        const clips = !this.region ? t.clips : t.clips.filter(c => parts.some(p => c.offset < p[2] && p[1] < M.clipEnd(c))), n = clips.length;
-        return { clips, text: !n ? "Kein Block markiert" : n === 1 ? (t.clips.length > 1 ? "Nur der markierte Block" : "Der ganze Block") :
-          n === t.clips.length ? "Alle Blöcke dieser Spur" : `${n} markierte Blöcke` };
-      }
-      const chosen = this.roll.row >= 0 ? this.roll.selection : null;
-      if (chosen) {
-        const n = chosen.size;
+      if (this.roll.row >= 0) {
+        const chosen = this.roll.selection, n = chosen.size;
         return { notes: Array.from(chosen), text: n === 1 ? "1 markierte Note" : n ? `${n} markierte Noten` : "Nächste neue Noten", next: !n };
       }
-      if (!this.region) return { notes: t.notes, text: "Alle Blöcke dieser Spur" };
-      const notes = t.notes.filter(n => parts.some(p => p[1] <= n[0] && n[0] < p[2]));
-      if (notes.length === t.notes.length && t.clips.length > 1) return { notes, text: "Alle Blöcke dieser Spur" };
-      const block = parts.length === 1 && t.clips.some(c => c.offset === parts[0][1] && M.clipEnd(c) === parts[0][2]);
-      return { notes, text: block ? "Nur der markierte Block" : "Nur die Auswahl" };
+      const parts = this.selection().filter(p => p[0] === this.selected).map(p => [p[1], p[2]]);
+      const spots = M.places(t, this.region ? parts : [[0, M.trackEnd(t)]]), n = spots.length;
+      const whole = spots.every(([lo, hi]) => t.clips.some(c => c.offset === lo && M.clipEnd(c) === hi));
+      return { spots, text: !n ? "Kein Block markiert" : !whole ? "Nur der markierte Abschnitt" :
+        n === 1 ? (t.clips.length > 1 ? "Nur der markierte Block" : "Der ganze Block") :
+        n === t.clips.length ? "Alle Blöcke dieser Spur" : `${n} markierte Blöcke` };
+    }
+
+    /** The notes at these places that have a volume curve of their own, from the piano roll. */
+    notedCurves(spots) {
+      return spots ? this.tracks[this.selected].notes.filter(n => n[4] && spots.some(([lo, hi]) => lo <= n[0] && n[0] < hi)) : [];
+    }
+
+    clearNotedCurves() {
+      const target = this.editable() && this.curveTarget(), noted = new Set(target ? this.notedCurves(target.spots) : []);
+      if (!noted.size) return;
+      this.setTrack(this.selected, { notes: this.tracks[this.selected].notes.map(n => (noted.has(n) ? M.withCurve(n, []) : n)) },
+        "Kurven der einzelnen Noten entfernt · Strg+Z macht den Schritt rückgängig.");
     }
 
     refreshCurve() {
@@ -327,35 +334,39 @@
       this.curveSeen = seen;
       const target = this.curveTarget();
       if (!target) return;
-      const curves = new Map((target.clips ? target.clips.map(c => c.curve || []) : target.notes.map(n => n[4] || [])).map(v => [JSON.stringify(v), v]));
+      const curves = new Map((target.spots ? target.spots.map(p => p[2]) : target.notes.map(n => n[4] || [])).map(v => [JSON.stringify(v), v]));
       if (target.next) curves.set("", this.roll.curve);
       this.curveLabel.textContent = target.text;
       this.curveEditor.show(curves.size === 1 ? curves.values().next().value : [], curves.size > 1, curves.size > 0);
+      const noted = this.notedCurves(target.spots).length;
+      this.notedBox.hidden = !noted;
+      this.notedBox.firstChild.textContent = noted === 1 ? "1 Note hat zusätzlich eine eigene Kurve." : `${noted} Noten haben zusätzlich eigene Kurven.`;
     }
 
     setCurve(curve) {
       this.curveSeen = null;
       const target = this.editable() && this.curveTarget();
       if (!target) { this.refreshCurve(); return; }
-      if (target.clips) {
-        const clips = this.tracks[this.selected].clips, changed = clips.map(c => (target.clips.includes(c) ? M.clipCurve(c, curve) : c));
-        if (JSON.stringify(changed) === JSON.stringify(clips)) { this.refreshCurve(); return; }
-        this.setTrack(this.selected, { clips: changed }, "Lautstärkekurve geändert · Sie läuft über jeden Block.");
-        return;
-      }
-      if (this.roll.row >= 0) { this.roll.setCurve(curve); this.refreshCurve(); return; }
-      const t = this.tracks[this.selected], chosen = new Set(target.notes);
-      const notes = t.notes.map(n => (chosen.has(n) ? M.withCurve(n, curve) : n));
-      if (JSON.stringify(notes) === JSON.stringify(t.notes)) { this.refreshCurve(); return; }
-      this.setTrack(this.selected, { notes }, "Lautstärkekurve geändert · Sie läuft über jede Note.");
+      if (target.notes) { this.roll.setCurve(curve); this.refreshCurve(); return; }
+      const { spots } = target;
+      if (spots.every(p => JSON.stringify(p[2]) === JSON.stringify(curve))) { this.refreshCurve(); return; }
+      const t = M.shade(this.tracks[this.selected], spots, curve);
+      this.setTrack(this.selected, { clips: t.clips, notes: t.notes },
+        spots.length === 1 ? "Lautstärkekurve geändert · Sie läuft einmal über den Block." : "Lautstärkekurve geändert · Sie läuft einmal über jeden Block.");
     }
 
     /** The volume curve in the side panel. Every track with notes or recordings has it. */
-    curveSection(box, hint) {
+    curveSection(box) {
+      const roll = this.roll.row >= 0, how = "Punkt ziehen, Klick setzt einen neuen, Rechtsklick löscht ihn.";
+      const hint = roll ? `Läuft über jede markierte Note. ${how} Ohne Markierung gilt sie für die nächsten neuen Noten.` :
+        `Läuft einmal über jeden Block. ${how} Klicke einen Block an, um nur ihn zu ändern.` +
+        (this.tracks[this.selected].instrument ? " Einzelne Noten änderst du in der Piano-Roll." : "");
       box.appendChild(U.el("div", "section", "LAUTSTÄRKEKURVE"));
       this.curveLabel = U.el("p", "curve-for");
-      this.curveEditor = new SW.curve.Editor(curve => this.setCurve(curve), this.tracks[this.selected].instrument ? "Keine Noten" : "Kein Block");
-      box.append(this.curveLabel, this.curveEditor.node, U.el("p", "facts", hint));
+      this.curveEditor = new SW.curve.Editor(curve => this.setCurve(curve), roll ? "Keine Noten" : "Kein Block");
+      this.notedBox = U.el("div");
+      this.notedBox.append(U.el("p", "facts"), U.button("Notenkurven entfernen", () => this.clearNotedCurves(), "field small"));
+      box.append(this.curveLabel, this.curveEditor.node, this.notedBox, U.el("p", "facts", hint));
       this.curveSeen = null;
       this.refreshCurve();
     }
@@ -404,8 +415,7 @@
       name.addEventListener("click", () => this.rename(row));
       box.appendChild(name);
       box.appendChild(this.slider("Lautstärke", t.gain, -30, 12, .5, v => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`,
-        v => { this.tracks[row] = Object.assign({}, this.tracks[row], { gain: v }); this.engine.updateGains(this.tracks); this.board.draw(); },
-        v => this.setTrack(row, { gain: v }, "Lautstärke geändert.", true)));
+        v => this.slideGain(row, v), v => this.dropGain(row, v)));
       if (t.instrument) {
         box.appendChild(U.el("div", "section", M.BASSES.includes(t.instrument) ? "BASS" : M.EFFECTS.includes(t.instrument) ? "DRUMS & EFFEKTE" : t.instrument === M.CUSTOM ? "EIGENER KLANG" : "MELODIE"));
         const sounds = U.el("div", "sounds");
@@ -438,7 +448,7 @@
         const own = U.button(t.instrument === M.CUSTOM ? "Anderen Klang laden …" : "Eigenen Klang laden …", () => this.loadSample(row), "field wide", "open", "muted");
         own.style.marginTop = "8px";
         box.appendChild(own);
-        this.curveSection(box, "Läuft über jede Note. Punkt ziehen, Klick setzt einen neuen, Rechtsklick löscht ihn. Markiere einen Block oder in der Piano-Roll einzelne Noten.");
+        this.curveSection(box);
         box.appendChild(U.el("div", "section", "FORMEN"));
         const labels = ["Brillanz", "Ausklang", "Raum"];
         labels.forEach((label, k) => {
@@ -455,7 +465,7 @@
         const clips = t.clips.length;
         const length = M.trackEnd(t) - M.trackStart(t);
         box.appendChild(U.el("p", "facts", `${t.channels === 2 ? "Stereo" : "Mono"}  ·  ${clips} ${clips === 1 ? "Clip" : "Clips"}${clips ? "  ·  " + B.clock(length) : ""}`));
-        if (clips) this.curveSection(box, "Läuft einmal über jeden Block. Punkt ziehen, Klick setzt einen neuen, Rechtsklick löscht ihn. Klicke einen Block an, um nur ihn zu ändern.");
+        if (clips) this.curveSection(box);
         const note = U.el("div", "note-box");
         note.innerHTML = t.role === "Gesang" ?
           "Auto-Tune, Hall, Chor und der Automix gibt es in der <a href=\"https://github.com/Hawk3388/songstudio/releases/latest\" target=\"_blank\" rel=\"noopener\">Desktop-App</a>. Speichere dein Projekt als .songstudio und öffne es dort." :
@@ -463,6 +473,20 @@
           "Ziehe oben am Clipnamen, um einen Clip zu verschieben. Mit Strg+I teilst du ihn am Abspielkopf.";
         box.appendChild(note);
       }
+    }
+
+    /** Hear the fader while it moves. The undo step still needs the tracks as they were before. */
+    slideGain(row, gain) {
+      this.sliding = this.sliding || this.tracks;
+      this.tracks = this.tracks.map((t, i) => (i === row ? Object.assign({}, t, { gain }) : t));
+      this.engine.updateGains(this.tracks);
+      this.board.draw();
+    }
+
+    dropGain(row, gain) {
+      if (this.sliding) this.tracks = this.sliding;
+      this.sliding = null;
+      this.setTrack(row, { gain }, "Lautstärke geändert.", true);
     }
 
     slider(label, value, min, max, step, format, live, commit) {
@@ -556,7 +580,21 @@
       const old = this.tracks[this.roll.row] ? this.tracks[this.roll.row].bpm : 120;
       if (bpm === old) return;
       const tracks = this.tracks.map(t => (t.instrument ? M.retimeTrack(t, bpm) : t));
-      this.change(tracks, this.selected, { status: `Tempo ${bpm} BPM · Gilt für alle Notenspuren. Aufnahmen bleiben unverändert.` });
+      // The marking and the start point stay at their beat.
+      const scale = v => Math.round(v * old / bpm), parts = this.selection().map(([row, lo, hi]) => [row, scale(lo), scale(hi)]);
+      const place = parts.length ? this.location(parts) : { region: null };
+      this.change(tracks, this.selected, Object.assign(place, { cursor: scale(this.cursor),
+        status: `Tempo ${bpm} BPM · Gilt für alle Notenspuren. Aufnahmen bleiben unverändert.` }));
+    }
+
+    /** Notes copied before a change of the tempo fit the new one. */
+    fitCopy() {
+      const track = this.tracks.find(t => t.instrument), first = this.clipboard && this.clipboard.lanes.find(t => t.instrument);
+      if (!track || !first || first.bpm === track.bpm) return;
+      const scale = v => Math.round(v * first.bpm / track.bpm);
+      if (this.noteCopy) this.noteCopy = M.retime(this.noteCopy, first.bpm, track.bpm);
+      if (this.noteOrigin) this.noteOrigin = this.noteOrigin.map(scale);
+      this.clipboard = M.atTempo(this.clipboard, track.bpm);
     }
 
     toggleFlag(row, flag) {
@@ -827,10 +865,10 @@
     trimTrack(start) {
       const t = this.tracks[this.selected];
       if (!t || !this.editable()) return;
-      const trimmed = start ? M.trim(t, this.cursor, null) : M.trim(t, 0, this.cursor);
-      if (JSON.stringify(trimmed) === JSON.stringify(t)) { this.info("Setze den Abspielkopf zuerst in die Spur."); return; }
-      const tracks = this.tracks.slice();
-      tracks[this.selected] = trimmed;
+      // Only the clip under the playhead. The others stay as they are.
+      const clip = t.clips.find(c => c.offset < this.cursor && this.cursor < M.clipEnd(c));
+      if (!clip) { this.info("Setze den Abspielkopf innerhalb des Clips an die Schnittstelle."); return; }
+      const tracks = M.clear(this.tracks, [[this.selected, ...(start ? [clip.offset, this.cursor] : [this.cursor, M.clipEnd(clip)])]]);
       this.change(tracks, this.selected, { status: start ? "Anfang gekürzt." : "Ende gekürzt." });
     }
 
@@ -861,6 +899,7 @@
       this.roll.close();
       $("board").style.visibility = "";
       $("hscroll").style.visibility = "";
+      this.inspector();
       this.board.draw();
       setTimeout(() => $("board").focus(), 0);
     }
@@ -923,6 +962,7 @@
         }
       }
       if (action === "paste") {
+        this.fitCopy();
         const behind = parts.length > 0 && this.copied === String(parts);
         let [left, right] = this.region || [cursor, cursor];
         if (behind) left = right;
@@ -939,7 +979,10 @@
         const first = tracks.length;
         rows = M.rowsOf(parts);
         const { lanes, start } = M.grab(tracks, parts);
-        rows.forEach((row, n) => tracks.push(Object.assign(M.shift(lanes[n], start), { id: M.uid("t"), name: tracks[row].name + " (Kopie)", mute: false, solo: false })));
+        rows.forEach((row, n) => {
+          const copy = M.shift(lanes[n], start);
+          tracks.push(Object.assign(M.sibling(tracks, tracks[row]), { clips: copy.clips, notes: copy.notes }));
+        });
         parts = parts.map(([row, lo, hi]) => [first + rows.indexOf(row), lo, hi]);
       } else if (action === "split") {
         for (const row of rows) {
@@ -1066,7 +1109,7 @@
         this.info("Gestoppt.");
         return;
       }
-      if (!this.tracks.length || this.busy) return;
+      if (!this.tracks.length || this.busy || this.recordStarting) return;
       const end = this.duration();
       if (!end) { this.info("Füge zuerst eine Spur mit Audio oder Noten hinzu."); return; }
       let from = this.region && this.region[1] > this.region[0] ? this.region[0] : this.cursor;

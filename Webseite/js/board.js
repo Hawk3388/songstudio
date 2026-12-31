@@ -318,6 +318,17 @@
       }
       if (t.instrument) {
         if (pitches) this.drawClipNotes(t, clip, y, bottom, a, b, color, pitches);
+        if (clip.curve && b - a > 6) {
+          // The volume curve as a line from silent at the bottom to full at the top.
+          const height = root.SW.curve.shape(clip.curve), ctx = this.ctx, low = bottom - 3, high = y + HEADER + 3;
+          const from = 100 * (start - clip.offset) / (clip.stop - clip.start), to = 100 * (end - clip.offset) / (clip.stop - clip.start);
+          const steps = Math.max(2, Math.min(120, Math.floor((b - a) / 4)));
+          ctx.strokeStyle = C.LIGHT; ctx.lineWidth = 2;
+          ctx.beginPath();
+          for (let k = 0; k <= steps; k++) ctx.lineTo(a + (b - 1 - a) * k / steps, low - (low - high) * height(from + (to - from) * k / steps) / 100);
+          ctx.stroke();
+          ctx.lineWidth = 1;
+        }
         return;
       }
       const asset = app.assets.get(clip.asset);

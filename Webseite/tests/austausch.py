@@ -50,6 +50,7 @@ def main():
         [instrumente.Note(0, 22050, 36, 96), instrumente.Note(22050, 44100, 43, 110, ((0, 20), (100, 90)))])
     # A split note clip, the second half moved: the browser must keep both clips.
     keys = schnitt.split(keys, (22050,))
+    keys = schnitt.shade(keys, schnitt.places(keys, [(0, 22050)]), ((0, 100), (100, 10)))
     (keys,), _ = schnitt.move([keys], [(0, keys.clips[1].offset, keys.clips[1].end)], 132300, 0)
     t = np.arange(20000)/44100
     sound = instrumente.Sample(np.sin(2*np.pi*224*t)[:, None].astype("float32"), 57, 30, "Chop")
@@ -82,6 +83,7 @@ def main():
         assert [(c.offset, c.end) for c in tracks[3].clips] == [(3*88200+500, 4*88200+500)]
         assert [(c.offset, c.end) for c in tracks[2].clips] == [(0, 22050), (132300, 198450)]
         assert tracks[3].instrument == "Klavier" and tracks[3].notes[0].curve == ((0, 0), (40, 80), (100, 30))
+        assert [c.curve for c in tracks[2].clips] == [((0, 100), (100, 10)), ()], "Blockkurven gehen in beide Richtungen"
         assert tracks[2].notes[1].curve == ((0, 20), (100, 90))
     print("Austausch Desktop ⇄ Web: OK")
 

@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -94,6 +95,20 @@ class SchnittTests(unittest.TestCase):
         replaced,_ = schnitt.paste(lanes,(0,1),0,30,single)
         for lane in replaced:
             np.testing.assert_array_equal(Mixer().render([lane])[0],stereo.clip)
+
+    def test_copied_notes_follow_a_new_tempo(self):
+        from instrumente import Note
+        lane = Track.instrument_track("Bass","Bass",120).with_notes([Note(22050,44100,40)],blocks=[(0,88200)])
+        copy = schnitt.at_tempo(schnitt.grab([lane],[(0,0,88200)]),60)
+        self.assertEqual((copy.length,copy.parts),(176400,((0,0,176400),)))
+        self.assertEqual([(n.start,n.end) for n in copy.lanes[0].notes],[(44100,88200)])
+        self.assertIs(schnitt.at_tempo(copy,60),copy)
+
+    def test_a_new_track_for_moved_clips_has_its_own_name_and_no_solo(self):
+        lane = replace(self.take.with_clips([Clip(self.take.asset,0,10,0),Clip(self.take.asset,10,20,30)]),name="Eins",solo=True)
+        moved, _ = schnitt.move([lane],[(0,30,40)],30,1)
+        again, _ = schnitt.move(moved,[(1,30,40)],30,1,True)
+        self.assertEqual([(t.name,t.solo) for t in again],[("Eins",True),("Eins (Kopie)",False),("Eins (Kopie 2)",False)])
 
     def test_volume_curves_of_clips_survive_cuts_and_saving(self):
         rise, fall = ((0,0),(100,100)), ((0,100),(100,0))

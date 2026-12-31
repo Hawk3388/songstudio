@@ -251,6 +251,54 @@ class InstrumentTests(unittest.TestCase):
             with ZipFile(path) as archive:
                 self.assertEqual(json.loads(archive.read("projekt.json"))["version"],11)
 
+    def test_a_block_curve_runs_once_over_all_its_notes(self):
+        fall, rise = kurve.PRESETS["Leiser"], kurve.PRESETS["Lauter"]
+        beat = RATE//2
+        plain = Track.instrument_track("Klavier","Klavier").with_notes([Note(k*beat,(k+1)*beat,60) for k in range(8)])
+        clip, = plain.clips
+        soft = plain.with_clips([replace(clip,curve=fall)])
+        self.assertIs(soft.clips[0].asset,clip.asset)  # nothing is rendered again
+        whole, quiet = (np.abs(Mixer().render([t])[0]).max(axis=1) for t in (plain,soft))
+        ratios = [quiet[k*beat:(k+1)*beat].max()/whole[k*beat:(k+1)*beat].max() for k in range(8)]
+        self.assertEqual(ratios,sorted(ratios,reverse=True))
+        self.assertGreater(ratios[0],.8)
+        self.assertLess(ratios[-1],.05)
+        # Notes that overlap by a rounded sample do not count as held across the edge.
+        rough = Track.instrument_track("Klavier","Klavier").with_notes([Note(k*beat,(k+1)*beat+1,60) for k in range(8)])
+        spots = schnitt.places(rough,[(2*beat,4*beat)])
+        self.assertEqual(spots,[(2*beat,4*beat,())])
+        self.assertEqual([len(c.asset.score) for c in schnitt.shade(rough,spots,rise).clips],[2,2,4])
+        # Every way to hear it sounds the same.
+        import autoexport, vorhoeren
+        mix = np.zeros((soft.sound_end,2),np.float32)
+        vorhoeren.add_track(mix,soft)
+        np.testing.assert_allclose(mix,Mixer().render([soft])[0],atol=1e-6)
+        np.testing.assert_allclose(autoexport.timeline([soft],len(mix),2,True),mix,atol=1e-6)
+        # It stays with its block, whatever is edited.
+        self.assertEqual(soft.retimed(90).clips[0].curve,fall)
+        self.assertEqual(soft.with_notes(soft.notes[1:]).clips[0].curve,fall)
+        self.assertEqual([c.curve for c in schnitt.split(soft,(4*beat,)).clips],
+                         [((0,100),(100,50)),((0,50),(100,0))])
+        moved = schnitt.move([soft],[(0,clip.offset,clip.end)],20*beat,0)[0][0]
+        self.assertEqual([c.curve for c in moved.clips],[fall])
+        copy = schnitt.grab([Track.instrument_track("Neu","Klavier").with_notes([Note(0,beat,72)],blocks=[(0,beat)])],[(0,0,beat)])
+        joined, _ = schnitt.paste([soft],(0,),2*beat,2*beat,copy)
+        self.assertEqual([(c.end,c.curve) for c in joined[0].clips],[(clip.end,fall)])
+        # A marked part gets the curve alone. No note is cut for it.
+        spots = schnitt.places(plain,[(2*beat+beat//3,5*beat)])
+        self.assertEqual(spots,[(2*beat,5*beat,())])
+        part = schnitt.shade(plain,spots,rise)
+        self.assertEqual([c.curve for c in part.clips],[(),rise,()])
+        self.assertEqual(part.notes,plain.notes)
+        self.assertEqual(schnitt.places(part,[(2*beat+beat//3,5*beat)]),[(2*beat,5*beat,rise)])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"Blockkurve.songstudio"
+            save_project(path,[part])
+            loaded, = load_project(path)
+            self.assertEqual([(c.offset,c.end,c.curve) for c in loaded.clips],[(c.offset,c.end,c.curve) for c in part.clips])
+            with ZipFile(path) as archive:
+                self.assertEqual(json.loads(archive.read("projekt.json"))["version"],14)
+
     def test_velocity_changes_character_and_long_notes_decay(self):
         for sound in SOUNDS+OLD_SOUNDS:
             with self.subTest(sound=sound):
@@ -931,15 +979,26 @@ class RollTests(unittest.TestCase):
         app.curve_editor.presets[2].invoke()
         self.root.update()
         lane = app.tracks[app.selected]
-        self.assertEqual([n.curve for n in lane.notes],[((0,0),(100,100)),(),((0,100),(100,0))])
+        # It runs once over the block. The curves of single notes stay as they are.
+        self.assertEqual([c.curve for c in lane.clips],[(),((0,100),(100,0))])
+        self.assertEqual([n.curve for n in lane.notes],[((0,0),(100,100)),(),()])
         self.assertEqual(app.region,(second.offset,second.end))
+        self.assertFalse(app.noted_box.winfo_manager())
         app.region = None
         app.range_overlay()
         self.root.update()
         app.curve_editor.presets[0].invoke()
-        self.assertEqual({n.curve for n in app.tracks[app.selected].notes},{()})
+        self.assertEqual([c.curve for c in app.tracks[app.selected].clips],[(),()])
         app.undo()
-        self.assertEqual(len({n.curve for n in app.tracks[app.selected].notes}),3)
+        self.assertEqual(len({c.curve for c in app.tracks[app.selected].clips}),2)
+        self.root.update()
+        self.assertEqual(app.noted_box.winfo_manager(),"pack")
+        app.clear_noted_curves()
+        self.assertEqual({n.curve for n in app.tracks[app.selected].notes},{()})
+        self.root.update()
+        self.assertFalse(app.noted_box.winfo_manager())
+        app.undo()
+        self.assertEqual([n.curve for n in app.tracks[app.selected].notes],[((0,0),(100,100)),(),()])
 
     def test_curve_editor_works_for_every_audio_track(self):
         app = self.app

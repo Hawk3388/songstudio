@@ -253,6 +253,39 @@ test("volume curves match the desktop, follow cuts and are saved as version 11",
   assert.deepStrictEqual(back.tracks[0].notes, lane.notes);
 });
 
+test("a block curve runs once over a note clip, like on the desktop", async () => {
+  const K = require("../js/kurve.js"), beat = 22050, fall = K.PRESETS.Leiser, rise = K.PRESETS.Lauter;
+  const notes = Array.from({ length: 8 }, (_, k) => [k * beat, (k + 1) * beat, 60, 96]);
+  const plain = M.withContent(M.makeTrack({ name: "Klavier", role: "Keyboard", instrument: "Klavier" }), [], notes);
+  const end = M.clipEnd(plain.clips[0]);
+  const soft = M.shade(plain, M.places(plain, [[0, end]]), fall);
+  assert.deepStrictEqual(soft.clips.map(c => c.curve), [fall]);
+  assert.deepStrictEqual(soft.notes, plain.notes);
+  assert.deepStrictEqual(M.retimeTrack(soft, 90).clips[0].curve, fall);
+  assert.deepStrictEqual(M.withContent(soft, soft.clips, soft.notes.slice(1)).clips[0].curve, fall);
+  assert.deepStrictEqual(M.split(soft, [4 * beat]).clips.map(c => c.curve), [[[0, 100], [100, 50]], [[0, 50], [100, 0]]]);
+  assert.deepStrictEqual(M.move([soft], [[0, 0, end]], 20 * beat, 0).tracks[0].clips.map(c => c.curve), [fall]);
+  const spots = M.places(plain, [[2 * beat + 7000, 5 * beat]]);
+  assert.deepStrictEqual(spots, [[2 * beat, 5 * beat, []]]);
+  const part = M.shade(plain, spots, rise);
+  assert.deepStrictEqual([part.clips.map(c => c.curve), part.notes], [[undefined, rise, undefined], plain.notes]);
+  const rough = M.withContent(plain, [], notes.map(n => [n[0], n[1] + 1, n[2], n[3]]));
+  assert.strictEqual(M.shade(rough, M.places(rough, [[2 * beat, 4 * beat]]), rise).notes.length, 8);
+  const parts = F.saveSongstudio([part], new Map());
+  const data = Buffer.concat(parts.map(p => Buffer.from(p.buffer, p.byteOffset, p.byteLength)));
+  assert.ok(data.includes('"version":14'));
+  const back = await F.loadSongstudio(data.buffer.slice(data.byteOffset, data.byteOffset + data.length), () => { throw new Error("resample"); });
+  assert.deepStrictEqual(back.tracks[0].clips, part.clips);
+});
+
+test("copied notes follow a new tempo, copies keep mute and get their own name", () => {
+  const lane = M.withContent(M.makeTrack({ name: "A", role: "Keyboard", instrument: "Bass", bpm: 120, mute: true, solo: false }), [], [[22050, 44100, 40, 96]]);
+  const copy = M.atTempo(M.grab([lane], [[0, 0, 88200]]), 60);
+  assert.deepStrictEqual([copy.length, copy.parts, copy.lanes[0].notes[0].slice(0, 2)], [176400, [[0, 0, 176400]], [44100, 88200]]);
+  const one = M.sibling([lane], lane), two = M.sibling([lane, one], one);
+  assert.deepStrictEqual([one.name, two.name, one.mute], ["A (Kopie)", "A (Kopie 2)", true]);
+});
+
 test("notes move and copy between tracks without shifting the rest", () => {
   const note = (at, pitch) => [at, at + 50, pitch, 96];
   const lane = (name, ...notes) => M.withContent(M.makeTrack({ name, instrument: "Bass" }), [], notes);

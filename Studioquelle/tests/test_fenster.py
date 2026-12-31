@@ -5,6 +5,7 @@ import gc
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time
 import tkinter as tk
 import unittest
@@ -210,12 +211,14 @@ class WindowTests(unittest.TestCase):
     def test_the_bar_in_the_footer_comes_and_goes(self):
         app = self.app
         shares = []
+        seen = threading.Event()  # on a busy computer the work must not end before anybody looked
         render = mischpult.render_notes
         def slow(assets, stale, progress):
             def count(share):
                 shares.append(share)
                 progress(share)
-                time.sleep(.03)
+                if share < 1:
+                    seen.wait(20)
             render(assets,stale,count)
         with patch("mischpult.render_notes",slow):
             app.reset_project(song(),None)
@@ -225,6 +228,7 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(text,"Song wird vorbereitet")
             self.assertTrue(0 <= share <= 1)
             self.assertTrue(app.status["text"])
+            seen.set()
             app.stop()  # nobody waits any more, so the message must go
             self.assertEqual(app.status["text"],"")
             self.until(lambda: app.mix_rev==app.rev)

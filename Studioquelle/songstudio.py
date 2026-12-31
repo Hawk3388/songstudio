@@ -1324,32 +1324,36 @@ class Studio(Arrangement):
         if getattr(self,"inspector_job",None) is None:
             self.inspector_job=self.root.after_idle(self.inspector)
 
-    def curve_clips(self, t):
-        """On an audio track the curve runs over whole clips."""
-        clips = t.clips
-        if self.region:
-            clips = tuple(c for c in clips if any(row==self.selected and c.offset<hi and lo<c.end
-                                                  for row,lo,hi in self.selection()))
-        if len(clips)==1:
-            return clips,"Nur der markierte Block" if len(t.clips)>1 else "Der ganze Block"
-        if not clips:
-            return clips,"Kein Block markiert"
-        return clips,"Alle Blöcke dieser Spur" if len(clips)==len(t.clips) else f"{len(clips)} markierte Blöcke"
-
     def curve_target(self):
-        """The notes or clips the curve in the side panel is for, and what to call them."""
+        """The places the curve in the side panel is for, as schnitt.places() gives them, and what to call them."""
         t = self.tracks[self.selected] if 0<=self.selected<len(self.tracks) else None
         if t is None:
-            return (),""
-        if not t.instrument:
-            return self.curve_clips(t)
-        if not self.region:
-            return t.notes,"Alle Blöcke dieser Spur"
-        parts = [(lo,hi) for row,lo,hi in self.selection() if row==self.selected]
-        notes = tuple(n for n in t.notes if any(lo<=n.start<hi for lo,hi in parts))
-        if len(notes)==len(t.notes) and len(t.clips)>1:
-            return notes,"Alle Blöcke dieser Spur"
-        return notes,"Nur der markierte Block" if len(parts)==1 and parts[0] in ((c.offset,c.end) for c in t.clips) else "Nur die Auswahl"
+            return [],""
+        spans = [(lo,hi) for row,lo,hi in self.selection() if row==self.selected] if self.region else [(0,t.sound_end)]
+        spots = schnitt.places(t,spans)
+        whole = {(c.offset,c.end) for c in t.clips}
+        if not spots:
+            return spots,"Kein Block markiert"
+        if any((lo,hi) not in whole for lo,hi,_ in spots):
+            return spots,"Nur der markierte Abschnitt"
+        if len(spots)==1:
+            return spots,"Nur der markierte Block" if len(whole)>1 else "Der ganze Block"
+        return spots,"Alle Blöcke dieser Spur" if len(spots)==len(whole) else f"{len(spots)} markierte Blöcke"
+
+    def noted_curves(self):
+        """The notes at these places that have a volume curve of their own, from the piano roll."""
+        spots,_ = self.curve_target()
+        return {n for n in self.tracks[self.selected].notes
+                if n.curve and any(lo<=n.start<hi for lo,hi,_ in spots)} if spots else set()
+
+    def clear_noted_curves(self):
+        noted = self.noted_curves()
+        if noted and self.editable():
+            t = self.tracks[self.selected]
+            tracks = list(self.tracks)
+            tracks[self.selected] = t.with_notes([replace(n,curve=()) if n in noted else n for n in t.notes])
+            self.change(tracks,location=(self.rows,self.region,self.cursor,self.picked))
+            self.info("Kurven der einzelnen Noten entfernt · Strg+Z macht den Schritt rückgängig.")
 
     def curve_soon(self):
         if getattr(self,"curve_job",None) is None and getattr(self,"curve_editor",None) is not None:
@@ -1359,26 +1363,31 @@ class Studio(Arrangement):
         self.curve_job=None
         if self.curve_editor is None or not self.curve_editor.winfo_exists():
             return
-        parts,text = self.curve_target()
-        curves = {part.curve for part in parts}
+        spots,text = self.curve_target()
+        curves = {curve for _,_,curve in spots}
         self.curve_label.config(text=text)
-        self.curve_editor.show(next(iter(curves)) if len(curves)==1 else (),len(curves)>1,bool(parts))
+        self.curve_editor.show(next(iter(curves)) if len(curves)==1 else (),len(curves)>1,bool(spots))
+        noted = len(self.noted_curves())
+        if noted:
+            self.noted_label.config(text="1 Note hat zusätzlich eine eigene Kurve." if noted==1 else
+                                    f"{noted} Noten haben zusätzlich eigene Kurven.")
+            self.noted_box.pack(fill="x",pady=(8,0),after=self.curve_editor)
+        else:
+            self.noted_box.pack_forget()
 
     def set_curve(self, curve):
         if not self.editable():
             self.refresh_curve()
             return
-        parts = set(self.curve_target()[0])
-        if all(part.curve==curve for part in parts):
+        spots = self.curve_target()[0]
+        if all(old==curve for _,_,old in spots):
             self.refresh_curve()
             return
-        t = self.tracks[self.selected]
         tracks = list(self.tracks)
-        changed = [replace(part,curve=curve) if part in parts else part for part in (t.notes if t.instrument else t.clips)]
-        tracks[self.selected] = t.with_notes(changed) if t.instrument else t.with_clips(changed)
+        tracks[self.selected] = schnitt.shade(tracks[self.selected],spots,curve)
         self.change(tracks,location=(self.rows,self.region,self.cursor,self.picked))
-        self.info("Lautstärkekurve geändert · Sie läuft über jede Note." if t.instrument else
-                  "Lautstärkekurve geändert · Sie läuft über jeden Block.")
+        self.info("Lautstärkekurve geändert · Sie läuft einmal über den Block." if len(spots)==1 else
+                  "Lautstärkekurve geändert · Sie läuft einmal über jeden Block.")
 
     def curve_section(self, t):
         """The volume curve in the side panel. Every track with notes or recordings has it."""
@@ -1388,13 +1397,16 @@ class Studio(Arrangement):
         self.section("Lautstärkekurve")
         self.curve_label=label(p,"",10,ACCENT)
         self.curve_label.pack(anchor="w",pady=(0,5))
-        self.curve_editor=CurveEditor(p,self.set_curve,empty="Keine Noten" if t.instrument else "Kein Block")
+        self.curve_editor=CurveEditor(p,self.set_curve,empty="Kein Block")
         self.curve_editor.pack(fill="x")
+        self.noted_box=tk.Frame(p,bg=PAPER)
+        self.noted_label=label(self.noted_box,"",10,SOFT)
+        self.noted_label.pack(anchor="w",pady=(0,4))
+        button(self.noted_box,"Notenkurven entfernen",self.clear_noted_curves,FIELD,INK).pack(fill="x")
         self.refresh_curve()
-        self.explanation(("Läuft über jede Note. " if t.instrument else "Läuft einmal über jeden Block. ")
-                         + "Punkt ziehen, Klick setzt einen neuen, Rechtsklick löscht ihn. "
-                         + ("Markiere einen Block oder in der Piano-Roll einzelne Noten." if t.instrument else
-                            "Klicke einen Block an, um nur ihn zu ändern."))
+        self.explanation("Läuft einmal über jeden Block. Punkt ziehen, Klick setzt einen neuen, Rechtsklick löscht ihn. "
+                         "Klicke einen Block an, um nur ihn zu ändern."
+                         + (" Einzelne Noten änderst du in der Piano-Roll." if t.instrument else ""))
 
     def panel_layout(self, t):
         """Everything that decides which widgets the side panel shows and what is fixed in them.

@@ -1,5 +1,6 @@
 """Schnittoperationen in Projekt-Samples. Clips verweisen auf unveränderte Aufnahmen."""
 from dataclasses import dataclass, replace
+import re
 
 import kurve
 
@@ -71,6 +72,17 @@ class Clipboard:
         return self.parts or tuple((n, 0, self.length) for n in range(len(self.lanes)))
 
 
+def at_tempo(clipboard, bpm):
+    """Copied notes at another tempo. Recordings stay as long as they are."""
+    old = next((lane.bpm for lane in clipboard.lanes if lane.instrument), bpm)
+    if old == bpm:
+        return clipboard
+    ratio = old/bpm if all(lane.instrument for lane in clipboard.lanes) else 1
+    return replace(clipboard, length=round(clipboard.length*ratio), start=round(clipboard.start*ratio),
+                   lanes=tuple(lane.retimed(bpm) if lane.instrument else lane for lane in clipboard.lanes),
+                   parts=tuple((n, round(lo*ratio), round(hi*ratio)) for n, lo, hi in clipboard.parts))
+
+
 def grab(tracks, parts):
     start, end = hull(parts)
     rows = rows_of(parts)
@@ -116,7 +128,14 @@ def join(track, at, source):
             blocks[-1][1] = max(blocks[-1][1], hi)
         else:
             blocks.append([lo, hi])
-    return track.with_notes({*track.notes, *(n.shift(at) for n in source.notes)}, blocks=blocks)
+    return track.with_notes({*track.notes, *(n.shift(at) for n in source.notes)},
+                            blocks=[(lo, hi, joined_curve(track.clips, clips, lo, hi)) for lo, hi in blocks])
+
+
+def joined_curve(own, added, left, right):
+    """The volume curve of a clip that note clips merged into: of one that was as long, or that was there first."""
+    whole = [clip.curve for clip in (*own, *added) if clip.offset == left and clip.end == right]
+    return (whole or [clip.curve for clip in own if clip.curve and left <= clip.offset < right] or [()])[0]
 
 
 def room(tracks, clipboard, at, targets, notes=False, forward=False):
@@ -136,6 +155,16 @@ def room(tracks, clipboard, at, targets, notes=False, forward=False):
     return at
 
 
+def copy_name(tracks, name):
+    """A name for a copied track that no other has."""
+    name = re.sub(r" \(Kopie( \d+)?\)$", "", name)
+    base, n = name+" (Kopie)", 1
+    while any(t.name == base for t in tracks):
+        n += 1
+        base = f"{name} (Kopie {n})"
+    return base
+
+
 def put(tracks, clipboard, at, targets):
     """Put every lane on its row. Rows behind the last track become new tracks."""
     tracks = list(tracks)
@@ -143,7 +172,8 @@ def put(tracks, clipboard, at, targets):
     for source, row in zip(clipboard.lanes, targets):
         if row >= len(tracks):
             row = len(tracks)
-            tracks.append(source.with_clips(()))
+            # Two tracks on solo or with one name would be hard to tell apart.
+            tracks.append(replace(source.with_clips(()), name=copy_name(tracks, source.name), solo=False))
         tracks[row] = join(tracks[row], at, source)
         filled.append(row)
     return tracks, tuple(filled)
@@ -177,6 +207,55 @@ def split(track, positions):
         for lo, hi in zip([clip.offset]+cuts, cuts+[clip.end]):
             clips.extend(section((clip,), lo, hi))
     return track.with_clips(clips)
+
+
+OVERLAP = 441  # 10 ms: rounded or slightly held notes do not count as sounding on
+
+
+def places(track, spans):
+    """Where a volume curve for the marked spans runs: (start, end, curve) in the clips they touch.
+
+    An edge never cuts a note. It moves out to where none sounds, or to the end of the clip.
+    """
+    result = []
+    for clip in track.clips:
+        found = []
+        for lo, hi in sorted(spans):
+            lo, hi = max(lo, clip.offset), min(hi, clip.end)
+            if lo >= hi:
+                continue
+            if track.instrument:
+                notes = [n for n in track.notes if clip.offset <= n.start < clip.end]
+                lo, hi = (min((n.start for n in notes), key=lambda s: abs(s-at), default=at) if any(
+                    abs(n.start-at) <= OVERLAP for n in notes) else at for at in (lo, hi))
+                for n in sorted(notes, key=lambda n: -n.end):
+                    lo = n.start if n.start < lo < n.end-OVERLAP else lo
+                for n in sorted(notes):
+                    hi = n.end if n.start < hi < n.end-OVERLAP else hi
+                lo = lo if any(n.start < lo for n in notes) else clip.offset
+                hi = hi if any(n.start >= hi for n in notes) else clip.end
+                if not any(lo <= n.start < hi for n in notes):
+                    continue
+            if found and lo < found[-1][1]:
+                found[-1] = [min(found[-1][0], lo), max(found[-1][1], hi)]
+            else:
+                found.append([lo, hi])
+        length = clip.end-clip.offset
+        result += [(lo, hi, kurve.section(clip.curve, (lo-clip.offset)/length, (hi-clip.offset)/length))
+                   for lo, hi in found]
+    return result
+
+
+def shade(track, spots, curve):
+    """Give the places from places() a volume curve. The rest of their clips becomes clips of its own."""
+    edges = {edge for lo, hi, _ in spots for edge in (lo, hi)}
+    if track.instrument:
+        # What reaches a few samples over an edge would become a note of its own.
+        track = track.with_notes(replace(n, end=min((e for e in edges if n.start < e < n.end <= e+OVERLAP), default=n.end))
+                                 for n in track.notes)
+    track = split(track, edges)
+    return track.with_clips(replace(clip, curve=curve) if any(lo <= clip.offset < hi for lo, hi, _ in spots) else clip
+                            for clip in track.clips)
 
 
 def paste(tracks, rows, left, right, clipboard, gap=False):

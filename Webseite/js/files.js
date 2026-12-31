@@ -210,7 +210,7 @@
     const manifestEntry = entries.get("projekt.json");
     if (!manifestEntry) throw new Error("In der Datei fehlt projekt.json. Ist es ein Songstudio-Projekt?");
     const manifest = JSON.parse(new TextDecoder().decode(await unzip(bytes, manifestEntry)));
-    if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].includes(manifest.version)) throw new Error("Diese Projektversion wird nicht unterstützt.");
+    if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].includes(manifest.version)) throw new Error("Diese Projektversion wird nicht unterstützt.");
     const assets = new Map(), byFile = new Map(), tracks = [];
     async function member(file) {
       if (!byFile.has(file)) {
@@ -247,7 +247,7 @@
       let channels = entry.channels === 2 ? 2 : 1;
       for (const c of clips) channels = Math.max(channels, assets.get(c.asset).channels.length);
       const blocks = instrument && Array.isArray(entry.blocks) ? entry.blocks : [];
-      if (blocks.some(b => !Array.isArray(b) || b.length !== 2 || !b.every(Number.isInteger) || b[0] < 0 || b[1] <= b[0])) {
+      if (blocks.some(b => !Array.isArray(b) || b.length < 2 || b.length > 3 || !b.slice(0, 2).every(Number.isInteger) || b[0] < 0 || b[1] <= b[0])) {
         throw new Error("Ungültige Notenclips im Projekt.");
       }
       let sample = null;
@@ -266,7 +266,8 @@
         clips: instrument ? [] : clips, instrument, bpm: Number(entry.bpm) || 120,
         timbre: Array.isArray(entry.timbre) ? entry.timbre.slice(0, 3) : M.DEFAULT_TIMBRE.slice(), notes, extra, sample,
       });
-      const frames = blocks.map(([lo, hi]) => ({ asset: null, start: 0, stop: hi - lo, offset: lo, name: "" }));
+      const frames = blocks.map(([lo, hi, curve]) =>
+        M.clipCurve({ asset: null, start: 0, stop: hi - lo, offset: lo, name: "" }, curve == null ? [] : K.checked(curve)));
       tracks.push(instrument ? M.withContent(track, frames, notes) : track);
     }
     return { tracks, assets };
@@ -280,7 +281,7 @@
       if (t.instrument) {
         Object.assign(entry, { instrument: t.instrument, bpm: t.bpm, timbre: t.timbre, notes: t.notes });
         // Moved or split note clips need Songstudio 0.5.5. Untouched ones stay readable for 0.5.0.
-        const blocks = t.clips.map(c => [c.offset, M.clipEnd(c)]);
+        const blocks = t.clips.map(c => [c.offset, M.clipEnd(c), ...(c.curve ? [c.curve] : [])]);
         if (JSON.stringify(blocks) !== JSON.stringify(M.noteBlocks(t.notes, [], M.barOf(t)))) entry.blocks = blocks;
         if (t.instrument === M.CUSTOM && t.sample) {
           // Imported sounds need Songstudio 0.6.0.
@@ -303,7 +304,9 @@
     // Volume curves are unknown to 0.7.0 and older.
     // The electric guitars are unknown to 0.8.2 and older.
     // The piano is unknown to 0.8.5 and older.
-    const version = tracks.some(t => M.PIANO.includes(t.instrument)) ? 13 : tracks.some(t => M.ELECTRIC.includes(t.instrument)) ? 12 : tracks.some(t => t.notes.some(n => n[4]) || t.clips.some(c => c.curve)) ? 11 : tracks.some(t => M.NEW_SOUNDS.includes(t.instrument)) ? 10 : sounds.size ? 9 : entries.some(e => e.blocks) ? 8 : tracks.some(t => t.instrument) ? 7 : 5;
+    // Volume curves over whole note clips are unknown to 0.8.11 and older.
+    const shaded = tracks.some(t => t.instrument && t.clips.some(c => c.curve));
+    const version = shaded ? 14 : tracks.some(t => M.PIANO.includes(t.instrument)) ? 13 : tracks.some(t => M.ELECTRIC.includes(t.instrument)) ? 12 : tracks.some(t => t.notes.some(n => n[4]) || t.clips.some(c => c.curve)) ? 11 : tracks.some(t => M.NEW_SOUNDS.includes(t.instrument)) ? 10 : sounds.size ? 9 : entries.some(e => e.blocks) ? 8 : tracks.some(t => t.instrument) ? 7 : 5;
     files.push({ name: "projekt.json", data: new TextEncoder().encode(JSON.stringify({ version, tracks: entries })) });
     return writeZip(files);
   }

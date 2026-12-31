@@ -307,25 +307,31 @@ class Track:
         return round(RATE*240/self.bpm)
 
     def with_notes(self, notes, sound=None, timbre=None, blocks=None, sample=None):
-        """Edited notes stay in their clips. Notes outside every clip get new ones."""
+        """Edited notes stay in their clips. Notes outside every clip get new ones.
+
+        blocks are the clip edges and, if they have one, the volume curve: (start, end, curve).
+        """
         lane = replace(self, instrument=sound or self.instrument,
                        timbre=self.timbre if timbre is None else timbre,
                        sample=self.sample if sample is None else sample)
         if blocks is None:
-            blocks = [(c.offset, c.end) for c in self.clips]
-        return lane._note_clips(instrumente.note_blocks(notes, blocks, lane.bar))
+            blocks = [(c.offset, c.end, c.curve) for c in self.clips]
+        # A clip never changes its start here, so its volume curve finds it again.
+        curves = {b[0]: b[2] for b in blocks if len(b) > 2}
+        return lane._note_clips((lo, hi, group, curves.get(lo, ()))
+                                for lo, hi, group in instrumente.note_blocks(notes, [b[:2] for b in blocks], lane.bar))
 
     def retimed(self, bpm):
         """Change the tempo of a note track. Notes and clip edges keep their beat."""
         ratio = self.bpm/bpm
-        blocks = [(round(c.offset*ratio), round(c.end*ratio)) for c in self.clips]
+        blocks = [(round(c.offset*ratio), round(c.end*ratio), c.curve) for c in self.clips]
         notes = instrumente.retime(self.notes, self.bpm, bpm)
         return replace(self, bpm=bpm).with_notes(notes, blocks=blocks)
 
     def _note_clips(self, blocks):
         return self._replace_clips(tuple(
-            Clip(note_clip_asset(self.voice, tuple(n.shift(-lo) for n in notes), self.timbre), 0, hi-lo, lo)
-            for lo, hi, notes in blocks))
+            Clip(note_clip_asset(self.voice, tuple(n.shift(-lo) for n in notes), self.timbre), 0, hi-lo, lo, curve=curve)
+            for lo, hi, notes, curve in blocks))
 
     @property
     def clips(self):
@@ -365,7 +371,7 @@ class Track:
     def volume(self, start, stop):
         """Gain of the volume curves for each sample of the timeline, or None for full volume.
 
-        Note tracks have their curves in the notes.
+        Only for audio. Note clips ring on over the next one, so each has its own, see shaped().
         """
         if self.instrument or not any(c.curve for c in self.clips):
             return None
@@ -385,7 +391,16 @@ class Track:
         return out
 
     def shaped(self, audio, offset):
-        """Audio of this track from a timeline position on, with the volume curves of its clips."""
+        """Audio of this track from a timeline position on, with the volume curves of its clips.
+
+        On a note track the audio is that of the clip which starts there. Its curve runs once
+        over the clip, and what still rings afterwards keeps the last volume.
+        """
+        if self.instrument:
+            clip = next((c for c in self.clips if c.offset == offset), None)
+            if clip is None or not clip.curve:
+                return audio
+            return np.multiply(audio, kurve.envelope(clip.curve, clip.end-offset, len(audio))[:,None], dtype=np.float32)
         volume = self.volume(offset, offset+len(audio))
         return audio if volume is None else np.multiply(audio, volume[:,None], dtype=np.float32)
 
@@ -397,7 +412,7 @@ class Track:
             if any(not c.asset.score for c in clips):
                 raise ValueError("Für Aufnahmen und Audiodateien bitte eine Audiospur wählen.")
             # Each clip keeps its own edges, like a cut or moved audio clip.
-            blocks = ((c.offset, c.end, tuple(sorted(instrumente.clip_notes((c,))))) for c in clips)
+            blocks = ((c.offset, c.end, tuple(sorted(instrumente.clip_notes((c,)))), c.curve) for c in clips)
             return self._note_clips([b for b in blocks if b[2]])
         return self._replace_clips(clips)
 
@@ -690,7 +705,7 @@ def save_project(path, tracks, progress=silent):
                     notes = t.notes
                     entry["notes"] = [[n.start,n.end,n.pitch,n.velocity]+([n.curve] if n.curve else []) for n in notes]
                     # Moved or split note clips need 0.5.5 or newer. Untouched ones stay readable for 0.5.0.
-                    blocks = [[c.offset,c.end] for c in t.clips]
+                    blocks = [[c.offset,c.end]+([c.curve] if c.curve else []) for c in t.clips]
                     if blocks != [[lo,hi] for lo,hi,_ in instrumente.note_blocks(notes,(),t.bar)]:
                         entry["blocks"] = blocks
                     if t.instrument == instrumente.CUSTOM:
@@ -725,7 +740,9 @@ def save_project(path, tracks, progress=silent):
             electric = any(t.instrument in instrumente.ELECTRIC for t in tracks)
             # The piano is unknown to 0.8.5 and older.
             piano = any(t.instrument in instrumente.PIANO for t in tracks)
-            version = (13 if piano else 12 if electric else 11 if curves else 10 if new else 9 if sounds else 8 if any("blocks" in e for e in entries)
+            # Volume curves over whole note clips are unknown to 0.8.11 and older.
+            shaded = any(c.curve for t in tracks if t.instrument for c in t.clips)
+            version = (14 if shaded else 13 if piano else 12 if electric else 11 if curves else 10 if new else 9 if sounds else 8 if any("blocks" in e for e in entries)
                        else 7 if any(t.instrument for t in tracks) else 5)
             archive.writestr("projekt.json", json.dumps({"version": version, "tracks": entries}, ensure_ascii=False))
     atomic_file(path, write)
@@ -743,7 +760,7 @@ def load_project(path, progress=silent):
             progress(done/total)
             return asset
         manifest = json.loads(archive.read("projekt.json"))
-        if manifest.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13):
+        if manifest.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14):
             raise ValueError("Diese Projektversion wird nicht unterstützt.")
         assets = {}
         empty = Asset(np.zeros((1,1), dtype="float32"))
@@ -786,11 +803,11 @@ def load_project(path, progress=silent):
                 if clips or not isinstance(score,list) or any(not isinstance(n,list) or len(n) not in (4,5) for n in score):
                     raise ValueError("Ungültige Noten im Projekt.")
                 if blocks is not None and (not isinstance(blocks,list) or any(
-                        not isinstance(b,list) or len(b)!=2 or not all(type(v) is int for v in b)
+                        not isinstance(b,list) or len(b) not in (2,3) or not all(type(v) is int for v in b[:2])
                         or not 0 <= b[0] < b[1] for b in blocks)):
                     raise ValueError("Ungültige Notenclips im Projekt.")
                 track = track.with_notes((instrumente.Note(*n) for n in score),
-                                         blocks=None if blocks is None else [tuple(b) for b in blocks])
+                                         blocks=None if blocks is None else [(b[0],b[1],kurve.checked(b[2]) if len(b)>2 else ()) for b in blocks])
             else:
                 track = track.with_clips(clips)
             if (track.role not in ROLES or track.tuning_mode not in ("scale", "music")

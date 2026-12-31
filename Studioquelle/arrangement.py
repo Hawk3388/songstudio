@@ -8,7 +8,7 @@ import numpy as np
 
 import kurve
 import schnitt
-from instrumente import BASSES
+from instrumente import BASSES, retime
 from mischpult import RATE
 from oberflaeche import ACCENT, COLORS, EDGE, FIELD, INK, LIGHT, SOFT, button
 
@@ -176,6 +176,7 @@ class Arrangement:
                 self.info("Kopiert · Klicke in die Zielspur und drücke Strg+V · Ein Klick auf den Spurnamen behält die Zeit bei.")
                 return
         if action == "paste":
+            self.fit_copy()
             behind = bool(parts) and self.copied == parts
             left, right = self.region or (self.cursor, self.cursor)
             if behind:
@@ -200,7 +201,7 @@ class Arrangement:
             lanes = schnitt.grab(tracks, parts)
             for row, lane in zip(rows, lanes.lanes):
                 copy = lane.with_clips(replace(c,offset=c.offset+lanes.start) for c in lane.clips)
-                tracks.append(replace(copy,name=tracks[row].name+" (Kopie)",solo=False))
+                tracks.append(replace(copy,name=schnitt.copy_name(tracks,tracks[row].name),solo=False))
             parts = tuple((first+rows.index(row),lo,hi) for row,lo,hi in parts)
         elif action == "split":
             for row in rows:
@@ -226,6 +227,17 @@ class Arrangement:
         self.info(message or messages[action] + " · " + hint)
         if action in ("paste", "duplicate"):
             self.reveal_row(location[0][0])
+
+    def fit_copy(self):
+        """Notes copied before a change of the tempo fit the new one."""
+        bpm = next((t.bpm for t in self.tracks if t.instrument),None)
+        old = next((t.bpm for t in self.clipboard.lanes if t.instrument),None) if self.clipboard else None
+        if None in (bpm,old) or bpm == old:
+            return
+        self.note_copy = tuple(sorted(retime(self.note_copy,old,bpm)))
+        if self.note_origin:
+            self.note_origin = tuple(round(at*old/bpm) for at in self.note_origin)
+        self.clipboard = schnitt.at_tempo(self.clipboard,bpm)
 
     def in_time(self, frame):
         """Copied notes keep their place in the beat when put near a click."""
@@ -459,6 +471,13 @@ class Arrangement:
             c.create_text(a+6,y+(CLIP_INSET+HEADER_BOTTOM)/2,text=(clip.name or t.name)[:max(1,int((b-a-12)/8))],anchor="w",fill=LIGHT,font=("Segoe UI",8,"bold"),tags="clip_detail")
         if t.instrument:
             self.draw_clip_notes(clip,y,bottom,a,b,color,pitches)
+            if clip.curve and b-a>6:
+                # The volume curve as a line from silent at the bottom to full at the top.
+                xs = np.linspace(a,b-1,max(2,min(120,int((b-a)/4))))
+                at = np.interp(xs,(a,b),((start-clip.offset),(end-clip.offset)))/(clip.end-clip.offset)
+                low, high = bottom-3, y+HEADER_BOTTOM+3
+                ys = low-(low-high)*kurve.values(clip.curve,100*at)/100
+                c.create_line(np.column_stack((xs,ys)).ravel().tolist(),fill=LIGHT,width=2,tags="clip_detail")
             return
         source = clip.start + start-clip.offset
         length = end-start

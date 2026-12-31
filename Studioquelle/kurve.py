@@ -1,4 +1,4 @@
-"""Volume curves. A curve runs once over a note or an audio clip, from its start to its end.
+"""Volume curves. A curve runs once over a clip or a single note, from its start to its end.
 
 A curve is a tuple of (x, y) points with whole numbers from 0 to 100. x is the time
 within it, y the volume. An empty tuple is the straight line at full volume.

@@ -483,21 +483,20 @@
         d.note = created;
         this.draw();
       } else if (d.kind === "move") {
-        const dx = Math.round((x - d.x) / this.ppb * this.division) * this.step();
+        const dx = Math.round((x - d.x) / this.ppb * this.division);
         const dy = -Math.round((y - d.y) / ROW);
         if (!dx && !dy && !d.moved) return;
         d.moved = true;
         this.canvas.style.cursor = "grabbing";
         const chosen = new Set(this.selection.size ? Array.from(this.selection).map(n => d.before.indexOf(n)).filter(i => i >= 0) : []);
         if (!d.indices) d.indices = chosen.size ? chosen : new Set([d.before.indexOf(d.note)]);
-        const minStart = Math.min(...Array.from(d.indices).map(i => d.before[i][0]));
-        const shift = Math.round(Math.max(-minStart, dx));
+        const place = this.shifter(Array.from(d.indices).map(i => d.before[i]), dx);
         const pitches = Array.from(d.indices).map(i => d.before[i][2]);
         const lift = Math.max(M.LOW - Math.min(...pitches), Math.min(M.HIGH - Math.max(...pitches), dy));
         const moved = [];
         const notes = d.before.map((n, i) => {
           if (!d.indices.has(i)) return n;
-          const m = [n[0] + shift, n[1] + shift, n[2] + lift, ...n.slice(3)];
+          const m = [...place(n), n[2] + lift, ...n.slice(3)];
           moved.push(m);
           return m;
         });
@@ -611,15 +610,28 @@
       return this.track().notes.filter(n => this.selection.has(n));
     }
 
+    /** Move by grid steps. Several notes keep their rhythm, even off the grid. A single one snaps to it. */
+    shifter(notes, dx) {
+      const step = this.step(), first = Math.min(...notes.map(n => n[0])) / step;
+      const loose = notes.length > 1 && notes.some(n => Math.abs(n[0] - Math.round(n[0] / step) * step) >= 2);
+      dx = Math.max(dx, loose ? -Math.floor(first + .01) : -Math.round(first));
+      return n => {
+        if (!dx) return [n[0], n[1]];
+        if (loose) return [Math.max(0, n[0] + Math.round(dx * step)), n[1] + Math.round(dx * step)];
+        const start = Math.max(0, Math.round((Math.round(n[0] / step) + dx) * step)), ends = Math.round(n[1] / step);
+        return [start, Math.abs(n[1] - ends * step) < 1 ? Math.max(start + 1, Math.round((ends + dx) * step)) : start + n[1] - n[0]];
+      };
+    }
+
     nudge(dx, dy) {
       const chosen = this.selected();
       if (!chosen.length) return;
-      const shift = Math.round(Math.max(-Math.min(...chosen.map(n => n[0])), dx * this.step()));
+      const place = this.shifter(chosen, dx);
       const lift = Math.max(M.LOW - Math.min(...chosen.map(n => n[2])), Math.min(M.HIGH - Math.max(...chosen.map(n => n[2])), dy));
       const moved = [];
       const notes = this.track().notes.map(n => {
         if (!this.selection.has(n)) return n;
-        const m = [n[0] + shift, n[1] + shift, n[2] + lift, ...n.slice(3)];
+        const m = [...place(n), n[2] + lift, ...n.slice(3)];
         moved.push(m);
         return m;
       });
@@ -645,6 +657,7 @@
     }
 
     paste() {
+      this.app.fitCopy();
       const copied = this.app.noteCopy;
       if (!copied || !copied.length) {
         this.say(this.app.clipboard ? "In die Piano-Roll passen nur Noten. Füge Aufnahmen in der Übersicht ein." :

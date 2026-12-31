@@ -1,5 +1,5 @@
 "use strict";
-// Lautstärkekurven. Eine Kurve läuft über jede Note und jeden Audioclip, vom Anfang bis zum Ende.
+// Lautstärkekurven. Eine Kurve läuft einmal über einen Block oder eine einzelne Note, vom Anfang bis zum Ende.
 // Punkte [Zeit, Lautstärke] von 0 bis 100, gerechnet wie in Studioquelle/kurve.py.
 // Eine leere Liste ist die gerade Linie bei voller Lautstärke.
 (function (root) {

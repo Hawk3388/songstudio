@@ -766,9 +766,12 @@
     return input;
   }
 
+  /** The note clips with a volume curve. */
+  const shaded = track => track.clips.filter(c => c.curve);
+
   function renderKey(track) {
     const s = track.instrument === M.CUSTOM && track.sample;
-    return JSON.stringify([track.instrument, track.timbre, track.notes, s ? [s.asset, s.root, s.cents] : null]);
+    return JSON.stringify([track.instrument, track.timbre, track.notes, s ? [s.asset, s.root, s.cents] : null, shaded(track).map(c => [c.offset, M.clipEnd(c), c.curve])]);
   }
 
   /** Render a note track into one buffer that starts at `at` on the timeline. */
@@ -784,16 +787,29 @@
   }
 
   function rendered(track) {
-    const at = Math.min(...track.notes.map(n => n[0]));
+    const curved = shaded(track);
+    const at = Math.min(...track.notes.map(n => n[0]), ...curved.map(c => c.offset));
     const last = Math.max(...track.notes.map(n => n[1]));
     const tail = release(track.instrument, track.timbre) * 2 + (track.timbre[2] > 0 ? 1.4 : .2);
     const length = Math.ceil(last - at + tail * RATE);
     const ctx = new OfflineAudioContext(2, length, RATE);
-    const input = bus(ctx, ctx.destination, track.timbre);
-    const amps = track.instrument === "Zerrgitarre" ? band(ctx, input, track.notes, at, track.timbre) : null;
-    track.notes.forEach(([s, e, p, v, curve], i) => {
-      voice(ctx, amps ? amps[i] : input, track.instrument, p, (s - at) / RATE, (e - s) / RATE, v, track.timbre, track.sample, curve);
-    });
+    const play = (notes, destination) => {
+      if (!notes.length) return;
+      const input = bus(ctx, destination, track.timbre);
+      const amps = track.instrument === "Zerrgitarre" ? band(ctx, input, notes, at, track.timbre) : null;
+      notes.forEach(([s, e, p, v, curve], i) => {
+        voice(ctx, amps ? amps[i] : input, track.instrument, p, (s - at) / RATE, (e - s) / RATE, v, track.timbre, track.sample, curve);
+      });
+    };
+    const within = (n, c) => c.offset <= n[0] && n[0] < M.clipEnd(c);
+    play(track.notes.filter(n => !curved.some(c => within(n, c))), ctx.destination);
+    for (const c of curved) {
+      // The curve runs once over the whole clip, behind amplifier and room. What still rings keeps the last volume.
+      const g = ctx.createGain();
+      g.gain.setValueCurveAtTime(root.SW.curve.gains(c.curve), (c.offset - at) / RATE, (c.stop - c.start) / RATE);
+      g.connect(ctx.destination);
+      play(track.notes.filter(n => within(n, c)), g);
+    }
     return ctx.startRendering().then(buffer => ({ buffer, at }));
   }
 

@@ -816,7 +816,7 @@ class ArrangementTests(unittest.TestCase):
         click(app.x_at(12.5*beat),2,9)
         click(app.x_at(beat),0,9,state=4)
         app.selected = 2
-        self.assertEqual(app.curve_clips(app.tracks[2])[0],(last,))
+        self.assertEqual(app.curve_target(),([(last.offset,last.end,())],"Nur der markierte Block"))
 
     def test_a_recording_moves_only_to_a_free_place(self):
         app = self.studio

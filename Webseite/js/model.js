@@ -207,21 +207,23 @@
   }
 
   /** A note clip has no recording. Its edges frame the notes like an audio clip. */
-  function noteClip(lo, hi) {
-    return { asset: null, start: 0, stop: hi - lo, offset: lo, name: "" };
+  function noteClip(lo, hi, curve = null) {
+    return clipCurve({ asset: null, start: 0, stop: hi - lo, offset: lo, name: "" }, curve);
   }
 
   function withContent(track, clips, notes) {
     if (!track.instrument) return Object.assign({}, track, { clips: clips.slice().sort(byOffset), notes: [] });
     notes = notes.slice().sort(byStart);
     const blocks = noteBlocks(notes, clips.map(c => [c.offset, clipEnd(c)]), barOf(track));
-    return Object.assign({}, track, { clips: blocks.map(([lo, hi]) => noteClip(lo, hi)), notes });
+    // A clip never changes its start here, so its volume curve finds it again.
+    const curves = new Map(clips.map(c => [c.offset, c.curve]));
+    return Object.assign({}, track, { clips: blocks.map(([lo, hi]) => noteClip(lo, hi, curves.get(lo))), notes });
   }
 
   /** Change the tempo of a note track. Notes and clip edges keep their beat. */
   function retimeTrack(track, bpm) {
     const ratio = track.bpm / bpm;
-    const clips = track.clips.map(c => noteClip(Math.round(c.offset * ratio), Math.round(clipEnd(c) * ratio)));
+    const clips = track.clips.map(c => noteClip(Math.round(c.offset * ratio), Math.round(clipEnd(c) * ratio), c.curve));
     return withContent(Object.assign({}, track, { bpm }), clips, retime(track.notes, track.bpm, bpm));
   }
 
@@ -317,7 +319,13 @@
       else blocks.push([c.offset, clipEnd(c)]);
     }
     const known = new Set(track.notes.map(n => JSON.stringify(n)));
-    return withContent(track, blocks.map(([lo, hi]) => noteClip(lo, hi)), track.notes.concat(shifted.filter(n => !known.has(JSON.stringify(n)))));
+    return withContent(track, blocks.map(([lo, hi]) => noteClip(lo, hi, joinedCurve(track.clips, clips, lo, hi))), track.notes.concat(shifted.filter(n => !known.has(JSON.stringify(n)))));
+  }
+
+  /** The volume curve of a clip that note clips merged into: of one that was as long, or that was there first. */
+  function joinedCurve(own, added, left, right) {
+    const whole = own.concat(added).find(c => c.offset === left && clipEnd(c) === right);
+    return (whole || own.find(c => c.curve && left <= c.offset && c.offset < right) || {}).curve;
   }
 
   /** The nearest place where recordings do not lie on others, with notes for notes too. */
@@ -340,10 +348,10 @@
 
   /** An empty track with the sound of the source. */
   function sibling(tracks, source) {
-    const names = new Set(tracks.map(t => t.name));
-    let name = source.name + " (Kopie)";
-    for (let k = 2; names.has(name); k++) name = `${source.name} (Kopie ${k})`;
-    return Object.assign({}, source, { id: uid("t"), name, clips: [], notes: [], mute: false, solo: false });
+    const names = new Set(tracks.map(t => t.name)), base = source.name.replace(/ \(Kopie( \d+)?\)$/, "");
+    let name = base + " (Kopie)";
+    for (let k = 2; names.has(name); k++) name = `${base} (Kopie ${k})`;
+    return Object.assign({}, source, { id: uid("t"), name, clips: [], notes: [], solo: false });
   }
 
   /** Put every lane on its row. Rows behind the last track become new tracks. */
@@ -392,6 +400,64 @@
       for (let i = 0; i + 1 < bounds.length; i++) notes.push(noteCut(n, bounds[i], bounds[i + 1]));
     }
     return withContent(track, clips, notes);
+  }
+
+  const OVERLAP = 441;  // 10 ms: rounded or slightly held notes do not count as sounding on
+
+  /**
+   * Where a volume curve for the marked spans runs: [start, end, curve] in the clips they touch.
+   * An edge never cuts a note. It moves out to where none sounds, or to the end of the clip.
+   */
+  function places(track, spans) {
+    const out = [];
+    for (const c of track.clips) {
+      const found = [], left = c.offset, right = clipEnd(c), length = right - left;
+      const notes = track.notes.filter(n => left <= n[0] && n[0] < right);
+      for (let [lo, hi] of spans.slice().sort((a, b) => a[0] - b[0])) {
+        lo = Math.max(lo, left); hi = Math.min(hi, right);
+        if (lo >= hi) continue;
+        if (track.instrument) {
+          [lo, hi] = [lo, hi].map(at => {
+            const near = notes.map(n => n[0]).reduce((a, b) => (Math.abs(b - at) < Math.abs(a - at) ? b : a), Infinity);
+            return Math.abs(near - at) <= OVERLAP ? near : at;
+          });
+          for (const n of notes.slice().sort((a, b) => b[1] - a[1])) if (n[0] < lo && lo < n[1] - OVERLAP) lo = n[0];
+          for (const n of notes.slice().sort(byStart)) if (n[0] < hi && hi < n[1] - OVERLAP) hi = n[1];
+          if (!notes.some(n => n[0] < lo)) lo = left;
+          if (!notes.some(n => n[0] >= hi)) hi = right;
+          if (!notes.some(n => lo <= n[0] && n[0] < hi)) continue;
+        }
+        const last = found[found.length - 1];
+        if (last && lo < last[1]) { last[0] = Math.min(last[0], lo); last[1] = Math.max(last[1], hi); }
+        else found.push([lo, hi]);
+      }
+      for (const [lo, hi] of found) out.push([lo, hi, K.section(c.curve, (lo - left) / length, (hi - left) / length)]);
+    }
+    return out;
+  }
+
+  /** Give the places from places() a volume curve. The rest of their clips becomes clips of its own. */
+  function shade(track, spots, curve) {
+    const edges = spots.flatMap(([lo, hi]) => [lo, hi]);
+    if (track.instrument) {
+      // What reaches a few samples over an edge would become a note of its own.
+      track = withContent(track, track.clips, track.notes.map(n => {
+        const over = edges.filter(e => n[0] < e && e < n[1] && n[1] <= e + OVERLAP);
+        return over.length ? [n[0], Math.min(...over), ...n.slice(2)] : n;
+      }));
+    }
+    const cut = split(track, edges);
+    return Object.assign({}, cut, { clips: cut.clips.map(c => (spots.some(([lo, hi]) => lo <= c.offset && c.offset < hi) ? clipCurve(c, curve) : c)) });
+  }
+
+  /** Copied notes at another tempo. Recordings stay as long as they are. */
+  function atTempo(clipboard, bpm) {
+    const first = clipboard.lanes.find(t => t.instrument);
+    if (!first || first.bpm === bpm) return clipboard;
+    const only = clipboard.lanes.every(t => t.instrument), scale = v => (only ? Math.round(v * first.bpm / bpm) : v);
+    return Object.assign({}, clipboard, { length: scale(clipboard.length), start: scale(clipboard.start),
+      lanes: clipboard.lanes.map(t => (t.instrument ? retimeTrack(t, bpm) : t)),
+      parts: clipboard.parts && clipboard.parts.map(([n, lo, hi]) => [n, scale(lo), scale(hi)]) });
   }
 
   function trim(track, left, right) {
@@ -495,7 +561,7 @@
   const api = {
     RATE, ROLES, LOW_SOUNDS, BASSES, MELODIES, DRUMS, EFFECTS, SOUNDS, OLD_SOUNDS, NEW_SOUNDS, ELECTRIC, PIANO, CUSTOM, SAMPLE_SECONDS, DEFAULT_TIMBRE, LOW, HIGH, uid, noteName, makeTrack, clipEnd,
     assetIds, detectRoot, prepareSample,
-    section, noteSection, withCurve, clipCurve, add, remove, holds, rowsOf, hull, grab, copyRange, clear, splice, shift, move, split, trim, paste, trackEnd,
+    section, noteSection, withCurve, clipCurve, add, remove, holds, rowsOf, hull, grab, copyRange, clear, splice, shift, move, split, trim, paste, places, shade, sibling, atTempo, trackEnd,
     trackStart, duration, edges, finestGrid, retime, sameContent, audible, withContent, noteBlocks, retimeTrack, barOf,
   };
   root.SW = root.SW || {};

@@ -516,9 +516,9 @@ class PianoRoll(tk.Frame):
                 return
             ratio = self.track.bpm/bpm
             cursor = round(self.app.cursor*ratio)
-            region = tuple(round(x*ratio) for x in self.app.region) if self.app.region else None
+            parts = [(row,round(lo*ratio),round(hi*ratio)) for row,lo,hi in self.app.selection()]
             self.selection.clear()
-            self.commit(tracks, (self.app.rows,region,cursor))
+            self.commit(tracks, self.app.location(parts,cursor) if parts else (self.app.rows,None,cursor))
             self.hint.config(text="Tempo für alle Notenspuren geändert · Aufnahmen bleiben an ihrer Position.")
 
     def set_velocity(self, value):
@@ -735,8 +735,14 @@ class PianoRoll(tk.Frame):
     def moved(self, dx, dy):
         dy = min(HIGH-max(n.pitch for n in self.selection),max(LOW-min(n.pitch for n in self.selection),dy))
         step = self.beat/self.division
-        dx = max(dx,-round(min(n.start for n in self.selection)/step))
+        first = min(n.start for n in self.selection)/step
+        # Several notes keep their rhythm, even off the grid. A single one snaps to it.
+        loose = len(self.selection) > 1 and any(abs(n.start-round(n.start/step)*step) >= 2 for n in self.selection)
+        dx = max(dx,-int(first+.01) if loose else -round(first))
         def shifted(n):
+            if loose:
+                by = round(dx*step)
+                return replace(n,start=max(0,n.start+by),end=n.end+by,pitch=n.pitch+dy)
             start = max(0,round((round(n.start/step)+dx)*step)) if dx else n.start
             end = start+n.end-n.start
             if dx and abs(n.end-round(n.end/step)*step)<1:
@@ -856,6 +862,7 @@ class PianoRoll(tk.Frame):
 
     def paste(self):
         """Insert at the mouse, or at the playhead if it was set after copying."""
+        self.app.fit_copy()
         copied = self.app.note_copy
         if not copied:
             self.hint.config(text="Markiere zuerst Noten und kopiere sie mit Strg+C." if not self.app.clipboard else
@@ -939,7 +946,8 @@ class PianoRoll(tk.Frame):
             if key in ("<Control-c>","<Control-x>"):
                 self.hint.config(text=copied+" kopiert · Zeige hier oder in einer anderen Notenspur auf die Zielstelle und drücke Strg+V.")
             elif key=="<Control-d>":
-                length = max(n.end for n in self.selection)-left
+                step = self.beat/self.division
+                length = round(math.ceil((max(n.end for n in self.selection)-left)/step-.01)*step)
                 copied = {n.shift(length) for n in self.selection}
                 self.selection.clear()
                 self.replace_selection(copied)
