@@ -132,7 +132,7 @@ class InstrumentTests(unittest.TestCase):
                 self.assertLess(np.max(abs(note[:30])),.01)
 
     def test_drums_ring_out_however_short_the_tile_is(self):
-        for sound in ("Kick","Clap","Hi-Hat","Hi-Hat offen","Crash"):
+        for sound in ("Kick","Clap","Hi-Hat","Hi-Hat offen"):
             with self.subTest(sound=sound):
                 short, long = (instrumente.synthesize(sound,(Note(0,n,60),),(55,40,0)) for n in (900,RATE))
                 n = min(len(short),len(long))
@@ -141,6 +141,21 @@ class InstrumentTests(unittest.TestCase):
                 self.assertLess(np.argmax(abs(short).max(axis=1)),.1*RATE)
                 more = instrumente.synthesize(sound,(Note(0,900,60),),(55,80,0))
                 self.assertGreater(len(more),1.8*len(short)-900)
+
+    def test_a_crash_stops_with_its_tile(self):
+        def level(audio, seconds):
+            at = round(seconds*RATE)
+            return np.std(audio[at:at+2000])
+        short, long = (instrumente.synthesize("Crash",(Note(0,round(s*RATE),60),),(52,56,0)) for s in (.8,4))
+        # While the tile lasts both ring alike. Then the short one is damped without a click.
+        np.testing.assert_allclose(short[:round(.8*RATE)],long[:round(.8*RATE)],atol=1e-6)
+        self.assertLess(level(short,1.2),.05*level(long,1.2))
+        self.assertLess(len(short),1.6*RATE)
+        self.assertGreater(level(short,.85),.3*level(long,.85))
+        # A long tile decays by itself, "Ausklang" makes that slower.
+        dry = instrumente.synthesize("Crash",(Note(0,4*RATE,60),),(52,16,0))
+        self.assertLess(level(long,2.5),.1*level(long,.1))
+        self.assertGreater(level(long,1.5),3*level(dry,1.5))
 
     def test_riser_and_slide_follow_the_length_of_the_tile(self):
         for seconds in (1,4):

@@ -281,7 +281,7 @@ def _voice(sound, pitch, frames, velocity, brightness, release):
     onset = min(frames,round(attack*RATE))
     body[:onset] *= (.5-.5*np.cos(np.linspace(0,np.pi,onset)))[:,None]
     tail = release or min(max(1,frames//2),round(.018*RATE))
-    if sound in synth.DRUMS:
+    if sound in synth.DRUMS and sound not in synth.DAMPED:
         tail = min(frames,round(.004*RATE))  # it decays by itself
     decay = np.linspace(0,1,tail)
     body[-tail:] *= ((1-decay)**2 * np.exp(-2.2*decay))[:,None]
@@ -328,7 +328,7 @@ def room_impulse(large):
 def release_frames(sound, sustain):
     """How long a voice sounds after its note, for "Ausklang" from 0 to 100."""
     if sound in synth.DRUMS:
-        return round(RATE*synth.DRUMS[sound]*2**((sustain-40)/40))
+        return round(RATE*synth.DAMPED.get(sound,synth.DRUMS[sound])*2**((sustain-40)/40))
     scale = {"Bass":.25, "808":.85, "808 Slide":.6, "E-Bass":.32, "Pick-Bass":.30, "Pluck":.85,
              "Fläche":2.1, "Bläser":.55, "Riser":.3, "E-Gitarre":.8, "Zerrgitarre":.45}.get(sound,1)
     return round(RATE*scale*(.045+1.35*(sustain/100)**2))
