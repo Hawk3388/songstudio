@@ -2,6 +2,7 @@
 from pathlib import Path
 import math
 import sys
+import time
 import tkinter as tk
 from tkinter import font, ttk
 
@@ -369,6 +370,49 @@ class ExportProgress(Window):
         self.bar.configure(value=value)
         self.percent.configure(text=f"{value} %")
         self.stage.configure(text=text)
+
+
+class Progress(tk.Frame):
+    """A bar for the footer. It only takes up space while something is loading."""
+    WIDTH = 150
+
+    def __init__(self, parent):
+        super().__init__(parent, bg=parent["bg"])
+        self.text = label(self, "", 9, LIGHT)
+        self.text.pack(side="left")
+        self.rail = tk.Canvas(self, width=self.WIDTH, height=6, bg=FIELD, highlightthickness=0)
+        self.rail.pack(side="left", padx=10)
+        self.fill = self.rail.create_rectangle(0,0,0,6,fill=ACCENT,outline="")
+        self.percent = label(self, "", 9, ACCENT, True)
+        self.percent.config(width=5)
+        self.percent.pack(side="left")
+        self.shown = None
+
+    def show(self, state, before):
+        """state: (text, share from 0 to 1) or (text, None) without a known end, or None. before: the widget to the right."""
+        if state is None:
+            if self.shown is not None:
+                self.shown = None
+                self.pack_forget()
+            return
+        text, share = state
+        if share is None:
+            # Nothing to count: a short piece runs through the bar.
+            at = time.monotonic()*.7 % 1
+            lo, hi, percent = max(0,at*1.3-.3), min(1,at*1.3), ""
+        else:
+            lo, hi = 0, min(1,max(0,share))
+            percent = f"{int(100*hi)} %"
+        step = text, round(lo*self.WIDTH), round(hi*self.WIDTH), percent
+        if step == self.shown:
+            return
+        if self.shown is None:
+            self.pack(side="left", padx=(0,14), before=before)
+        if self.shown is None or self.shown[0] != text:
+            self.text.config(text=text)
+        self.shown = step
+        self.rail.coords(self.fill, step[1], 0, step[2], 6)
+        self.percent.config(text=percent)
 
 
 def dark_titlebar(window):

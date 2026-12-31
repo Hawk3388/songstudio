@@ -15,7 +15,7 @@ from instrumente import BASSES, CUSTOM, DEFAULT_TIMBRE, HIGH, LOW, Note, SOUNDS,
 
 LOAD_SOUND = "Klang laden …"
 from mischpult import RATE
-from oberflaeche import BG, PAPER, INK, SOFT, DARK, LIGHT, ACCENT, SUB, FIELD, CurveEditor, Dropdown, button, label, rule
+from oberflaeche import BG, PAPER, INK, SOFT, DARK, LIGHT, ACCENT, SUB, FIELD, CurveEditor, Dropdown, Progress, button, label, rule
 from transport import audio_rate, output_audio
 
 KEY, RULER, ROW = 90, 38, 22
@@ -57,7 +57,8 @@ class PianoRoll(tk.Frame):
         self.count_text = ""
         self.tool = "draw"
         self.erasing = None
-        self.place(x=0,y=0,relwidth=1,relheight=1)
+        head = studio.title_bar.height  # the title bar stays visible
+        self.place(x=0,y=head,relwidth=1,relheight=1,height=-head)
         self.lift()
         self.build()
         self.sync()
@@ -183,6 +184,7 @@ class PianoRoll(tk.Frame):
         self.count.pack(side="right",padx=10)
         foot = tk.Frame(self,bg=BG,padx=15,pady=8)
         foot.pack(side="bottom",fill="x")
+        self.progress = Progress(foot)
         self.hint = label(foot,"",9,SOFT)
         self.hint.pack(side="left",fill="x",expand=True)
         self.readout = label(foot,"",9,ACCENT,True)

@@ -132,10 +132,15 @@ def render_chord(part):
 RENDERERS = max(1, min(4, (os.cpu_count() or 2)-1))
 
 
-def render_notes(assets, stale=lambda: False):
+def silent(fraction):
+    """For callers that show no progress."""
+
+
+def render_notes(assets, stale=lambda: False, progress=silent):
     """Render the note clips that nobody has heard yet, several chords at a time.
 
     Stops when stale() says so. The clips finished until then stay finished.
+    progress gets the finished share from 0 to 1.
     """
     waiting = [a for a in dict.fromkeys(assets) if isinstance(a, NoteAsset) and a.rendered is None]
     if not waiting:
@@ -153,20 +158,29 @@ def render_notes(assets, stale=lambda: False):
         # A repeated chord sounds the same in every clip.
         sounds = {part: pool.submit(render_chord, part)
                   for part in dict.fromkeys(p for a in waiting for p in a.parts())}
+        finished = set()
         for a in waiting:
             ready = []
             for part in a.parts():
                 if stale():
                     return
                 ready.append(sounds[part].result())
+                finished.add(part)
+                progress(len(finished)/len(sounds))
             a.join(ready)
     finally:
         pool.shutdown(cancel_futures=True)
 
 
-def render_tracks(tracks, stale=lambda: False):
+def render_tracks(tracks, stale=lambda: False, progress=silent):
     """Everything the mix of these tracks needs."""
-    render_notes((c.asset for t in tracks if t.instrument and not t.mute for c in t.clips), stale)
+    render_notes((c.asset for t in tracks if t.instrument and not t.mute for c in t.clips), stale, progress)
+
+
+def unheard(tracks):
+    """Seconds of note clips that render_tracks() still has to render or load."""
+    assets = {c.asset for t in tracks if t.instrument and not t.mute for c in t.clips}
+    return sum(a.frames for a in assets if isinstance(a, NoteAsset) and a.rendered is None)/RATE
 
 
 def store_tracks(tracks, stale=lambda: False):
@@ -515,7 +529,20 @@ class Mixer:
         self.analysis = {}
         self.previous = {}
 
-    def render(self, tracks, stale=lambda: False, music=None):
+    @staticmethod
+    def song_key(parts):
+        """Key of the accompaniment, for single takes of the tracks."""
+        backing = [t for t in parts if t.role not in ("Gesang", "Melodievorlage") and not t.mute]
+        # A recorded keyboard only sets the key when there is no beat.
+        beat = [t for t in backing if t.role == "Beat" or t.exact]
+        return backing, music_key(beat if any(t.role == "Beat" for t in beat) else backing)
+
+    def instrumental(self, tracks):
+        """The key of a song without vocals. Its mix is the one of vorhoeren.prepare()."""
+        self.cache, self.previous, self.analysis = {}, {}, {}
+        return self.song_key([lane._replace_clips((clip,)).preview() for lane in tracks for clip in lane.takes()])[1]
+
+    def render(self, tracks, stale=lambda: False, music=None, progress=silent):
         render_tracks(tracks, stale)
         if stale():
             return None
@@ -535,21 +562,20 @@ class Mixer:
             if t.role == "Gesang" and not t.dry:
                 length = max(length, t.offset+t.length+effekte.tail(t.hall,t.choir))
         mix = np.zeros((length, 2), dtype="float32")
-        backing = [t for t in musical if t.role != "Gesang" and not t.mute]
-        # A recorded keyboard only sets the key when there is no beat.
-        beat = [t for t in backing if t.role == "Beat" or t.exact]
-        if not any(t.role == "Beat" for t in beat):
-            beat = backing
-        key = music_key(beat)
+        backing, key = self.song_key(musical)
         # Keep the musical reference when a vocal is soloed for comparison.
         if music is None and any(t.role == "Gesang" and t.balance and not t.dry for t in audible):
             music = pegel.backing(backing, mix)
             mix.fill(0)
         used = {}
         analysis = {}
+        total = max(1, sum(t.length for t in audible if t.role == "Gesang"))
+        heard = 0
         for t in audible:
             if stale():
                 return None
+            progress(heard/total)
+            heard += t.length if t.role == "Gesang" else 0
             audio = t.clip
             gain = 10 ** (t.gain/20)
             if t.role == "Gesang" and not t.dry:
@@ -649,7 +675,7 @@ def write_wav(dest, samples):
         dest.write(data[start:start+2**22])
 
 
-def save_project(path, tracks):
+def save_project(path, tracks, progress=silent):
     def write(temp):
         with ZipFile(temp, "w", allowZip64=True) as archive:
             entries = []
@@ -685,9 +711,12 @@ def save_project(path, tracks):
                     entry["clips"].append(part)
                 entries.append(entry)
             stored = [(a.samples, m) for a, m in assets.items()] + [(s.samples, m) for s, m in sounds.items()]
+            total, written = max(1, sum(s.nbytes for s, _ in stored)), 0
             for samples, member in stored:
                 with archive.open(member, "w", force_zip64=True) as dest:
                     write_wav(dest, samples)
+                written += samples.nbytes
+                progress(written/total)
             # The horns, drums and slides are unknown to 0.6.1 and older.
             new = any(t.instrument in instrumente.NEW_SOUNDS for t in tracks)
             # Volume curves are unknown to 0.7.0 and older.
@@ -702,9 +731,17 @@ def save_project(path, tracks):
     atomic_file(path, write)
 
 
-def load_project(path):
+def load_project(path, progress=silent):
     tracks = []
     with ZipFile(path) as archive:
+        total, done = max(1, sum(i.file_size for i in archive.infolist())), 0
+        def audio(name):
+            nonlocal done
+            with archive.open(name) as member:
+                asset = read_audio(member)
+            done += archive.getinfo(name).file_size
+            progress(done/total)
+            return asset
         manifest = json.loads(archive.read("projekt.json"))
         if manifest.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13):
             raise ValueError("Diese Projektversion wird nicht unterstützt.")
@@ -729,16 +766,14 @@ def load_project(path):
                         or type(sound.get("root")) is not int or type(sound.get("cents", 0)) is not int):
                     raise ValueError("Ungültiger eigener Klang im Projekt.")
                 if sound["file"] not in assets:
-                    with archive.open(sound["file"]) as member:
-                        assets[sound["file"]] = read_audio(member)
+                    assets[sound["file"]] = audio(sound["file"])
                 data["sample"] = instrumente.Sample(assets[sound["file"]].samples, sound["root"],
                                                     sound.get("cents", 0), str(sound.get("name", "")))
             clips = []
             for part in parts:
                 name = part["file"]
                 if name not in assets:
-                    with archive.open(name) as member:
-                        assets[name] = read_audio(member)
+                    assets[name] = audio(name)
                 clip = Clip(assets[name], part["start"], part["stop"], part["offset"], str(part.get("name","")),
                             kurve.checked(part.get("curve", [])))
                 if (not all(type(v) is int for v in (clip.start, clip.stop, clip.offset))

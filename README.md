@@ -61,7 +61,7 @@ Markiere eine Passage mit **Auswählen** oder mit Umschalt und einem Rahmen im f
 
 Alle Notenspuren verwenden denselben 4/4-Takt und starten bei 120 BPM. Stelle das Tempo passend zu deinem Beat ein. Aufnahmen und importierte Audiodateien behalten ihre Position und Geschwindigkeit. Speichere als `.songstudio`, damit die Noten bearbeitbar bleiben. Ältere Projekte verwenden beim Öffnen die neuen Klänge. Neu gespeicherte Projekte mit Notenspuren benötigen mindestens Songstudio 0.5.0. WAV und MP3 enthalten den fertigen Mix.
 
-Beim Öffnen siehst du dein Projekt sofort, die Töne der Notenspuren berechnet Songstudio im Hintergrund. Fertige Notenclips gespeicherter Projekte liegen in `%LOCALAPPDATA%\Songstudio\Klangspeicher`, damit sie beim nächsten Öffnen gleich spielbereit sind. Der Ordner wird höchstens 400 MB groß. Du kannst ihn jederzeit löschen, deine Projekte stecken nicht darin.
+Beim ersten Öffnen siehst du dein Projekt sofort, die Töne der Notenspuren berechnet Songstudio im Hintergrund. Unten links zeigt ein Balken, wie weit das ist. Danach liegen der fertige Song und seine Notenclips in `%LOCALAPPDATA%\Songstudio\Klangspeicher`, damit das gespeicherte Projekt beim nächsten Öffnen gleich spielbereit ist. Der Ordner wird höchstens 400 MB groß. Du kannst ihn jederzeit löschen, deine Projekte stecken nicht darin.
 
 ### Instrumentenaufnahmen
 

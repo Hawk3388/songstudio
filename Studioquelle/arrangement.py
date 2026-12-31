@@ -342,11 +342,19 @@ class Arrangement:
                 row[-1][1] = max(row[-1][1],nb)
             else:
                 row.append([na,nb])
-        for pitch, row in runs.items():
+        # One polygon holds many notes: it goes down to the base line and back between them,
+        # which covers no area. Overlapping notes would cancel out, so neighbouring rows
+        # that lie closer than a note is high go into different polygons.
+        layers = max(1,math.ceil(4.5/scale))
+        shapes = {}
+        for pitch in sorted(runs):
             mid = centre+((low+high)/2-pitch)*scale
-            for na, nb in row:
-                c.create_rectangle(na,mid-2,max(na+2,nb-1),mid+2,fill=color,outline="",
-                                   tags=("clip_detail","note"))
+            line = shapes.setdefault(pitch%layers,[a,bottom])
+            for na, nb in runs[pitch]:
+                nb = max(na+2,nb-1)
+                line += (na,bottom,na,mid-2,nb,mid-2,nb,mid+2,na,mid+2,na,bottom)
+        for line in shapes.values():
+            c.create_polygon(line,fill=color,outline="",tags=("clip_detail","note"))
 
     def draw_clip(self, clip, t, y, bottom, selected, pitches=None):
         c = self.board

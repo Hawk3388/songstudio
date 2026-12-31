@@ -5,6 +5,7 @@ from pathlib import Path
 import math
 import queue
 import sys
+import time
 import tkinter as tk
 from tkinter import filedialog, ttk
 
@@ -12,7 +13,7 @@ import start  # before sounddevice
 import numpy as np
 import sounddevice as sd
 
-from mischpult import Asset, Clip, KEYS, Mixer, RATE, ROLES, Track, chroma, from_file, load_project, read_sample, render_tracks, save_project, store_tracks
+from mischpult import Asset, Clip, KEYS, Mixer, RATE, ROLES, Track, chroma, from_file, load_project, read_sample, render_tracks, save_project, store_tracks, unheard
 from autoexport import audition, export_blend, export_master
 from einstellungen import Settings, export_types, saved_devices
 import updates
@@ -25,10 +26,11 @@ from audacity_import import load_audacity
 import melodie
 import schnitt
 from arrangement import Arrangement, CLIP_INSET, HEADER_BOTTOM, LEFT, ROW, RULER, timestamp
+from fenster import TitleBar
 from pianoroll import PianoRoll
 from instrumente import BASSES, CUSTOM, DRUMS, HIGH, LOW, name as note_name
 from oberflaeche import (CurveEditor, BG, PAPER, INK, SOFT, DARK, GRID, LIGHT, ACCENT, SUB, FIELD,
-                        EDGE, COLORS, ROLE_ICON, Dropdown, Compare, ExportProgress, Artwork, Window,
+                        EDGE, COLORS, ROLE_ICON, Dropdown, Compare, ExportProgress, Progress, Artwork, Window,
                         message, prompt, style, button, label, rule, toggle)
 AUDIO = [("Audiodateien", "*.wav *.mp3 *.flac *.ogg *.aif *.aiff *.opus"), ("Alle Dateien", "*.*")]
 PROJECT = [("Songstudio-Projekt", "*.songstudio")]
@@ -87,6 +89,10 @@ class Studio(Arrangement):
         self.ghosts = None  # names of the tracks shown in the piano roll, None for all
         self.loop = False
         self.busy = False
+        self.file_job = None  # (text, start, share) of what the file thread is doing
+        self.mix_share, self.mix_started = 0., 0.
+        self.ready_song = None  # the finished mix of a project that is just being opened
+        self.tuned = False  # whether listen_mix already has Auto-Tune
         self.closed = False
         self.init_arrangement()
         self.input_id, self.output_id = saved_devices()
@@ -188,6 +194,7 @@ class Studio(Arrangement):
     def build(self):
         r = self.root
         style(r)
+        self.title_bar = TitleBar(r)
         self.art = Artwork(r)
         icon = self.art.icon
         top = tk.Frame(r,bg=BG,padx=18,pady=11)
@@ -256,6 +263,7 @@ class Studio(Arrangement):
         self.compare=Compare(view,self.transport)
         self.range_label=label(view,"",9,ACCENT)
         self.range_label.pack(side="right",padx=12)
+        self.progress=Progress(footer)
         self.status=label(footer,"",9,SOFT)
         self.status.pack(side="left",fill="x",expand=True,padx=(0,12))
         body=self.body=tk.Frame(r,bg=BG)
@@ -305,11 +313,8 @@ class Studio(Arrangement):
             button(self.board, "  Aufnehmen", self.record, FIELD, INK, icon("record","accent"))]
         self.note_start = button(self.board,"  Notenspur erstellen  ▾",None,DARK,ACCENT,icon("keys","accent"))
         self.instrument_commands(Dropdown(self.note_start))
-        self.resize_job = None
-        def resized(_):
-            if self.resize_job is None:
-                self.resize_job = self.board.after_idle(self.draw)
-        self.board.bind("<Configure>", resized)
+        # Drawing at once saves the old picture from being painted in the new size first.
+        self.board.bind("<Configure>", lambda _: self.draw())
         self.board.bind("<Button-1>",self.press)
         self.board.bind("<B1-Motion>",self.move)
         self.board.bind("<ButtonRelease-1>",self.release)
@@ -366,6 +371,10 @@ class Studio(Arrangement):
         width = self.toolbar.winfo_width()
         wide = width >= 1040
         recording = self.transport.mode == "record"
+        state = wide, width < 890, recording
+        if _ is not None and state == getattr(self,"toolbar_state",None):
+            return
+        self.toolbar_state = state
         # A fixed width keeps the bar still when the caption changes.
         self.record_btn.config(text="" if width < 890 else "  Stopp" if recording else "  Aufnehmen",width=0 if width < 890 else 12,
                                image=self.art.icon("stop" if recording else "record","accent"))
@@ -432,7 +441,7 @@ class Studio(Arrangement):
                 else:
                     self.change(tracks)
             self.info(f"Eigener Klang „{sample.name}“ geladen · {found} · Spiele ihn auf den Tasten.")
-        self.task("Klang wird geladen …", lambda: read_sample(path), done)
+        self.task("Klang wird geladen", lambda progress: read_sample(path), done)
 
     def set_root(self, root):
         t = self.tracks[self.selected] if 0 <= self.selected < len(self.tracks) else None
@@ -486,15 +495,41 @@ class Studio(Arrangement):
         (executor or self.executor).submit(run)
 
     def task(self, text, job, done):
+        """Run job(progress) in the file thread. It may report its finished share from 0 to 1."""
         self.busy = True
-        self.info(text)
+        self.info("")
+        started = time.monotonic()
+        self.file_job = text, started, None
+        def progress(share):
+            self.file_job = text, started, share
         def finish(result):
-            self.busy = False
+            self.busy, self.file_job = False, None
             done(result)
         def fail(exc):
-            self.busy = False
+            self.busy, self.file_job = False, None
             self.error(exc)
-        self.work(job, finish, fail, self.files)
+        self.work(lambda: job(progress), finish, fail, self.files)
+
+    def loading(self):
+        """What the bar in the footer shows: (text, share) or None. Short work does not flash up."""
+        now = time.monotonic()
+        if self.file_job is not None:
+            text, started, share = self.file_job
+            return (text, share) if now-started > .3 else None
+        if self.mix_rev == self.rev or not self.tracks or now-self.mix_started < .3:
+            return None
+        if self.listen_rev != self.rev:
+            return "Song wird vorbereitet", self.mix_share
+        if not self.tuned:
+            return "Auto-Tune wird berechnet · Original ist schon abspielbar", self.mix_share
+        # It plays already. The rest is only for the next change, unless somebody waits for it.
+        return ("Song wird vorbereitet", self.mix_share) if self.pending else None
+
+    def show_progress(self):
+        state = self.loading()
+        self.progress.show(state, self.status)
+        if self.roll:
+            self.roll.progress.show(state, self.roll.hint)
 
     def editable(self):
         if self.transport.mode == "record":
@@ -584,32 +619,55 @@ class Studio(Arrangement):
         self.change(tracks)
 
     def render(self):
-        if self.closed or self.rendering or self.mix_rev == self.rev:
+        if self.closed:
+            return
+        if self.ready_song is not None:
+            # An opened project plays at once. The calculation below goes on for the next change.
+            (self.listen_mix, self.original, self.music_levels), self.ready_song = self.ready_song, None
+            self.listen_rev, self.tuned = self.rev, True
+            self.start_pending()
+        elif self.listen_rev != self.rev:
+            self.tuned = False
+            self.compare.right.config(text="Analyse …")
+        if self.rendering or self.mix_rev == self.rev:
             return
         self.rendering = True
+        self.mix_share, self.mix_started = 0., time.monotonic()
         revision, tracks = self.rev, self.tracks
-        self.compare.right.config(text="Analyse …")
         def stale():
             return revision != self.rev or self.closed
 
         def calculate():
             if stale():
                 return None
-            render_tracks(tracks, stale)
+            # Rough shares of the work, so that the bar moves evenly.
+            notes = unheard(tracks)*.006
+            voices = sum(t.length for t in tracks if t.role=="Gesang" and not t.mute and not t.dry)/RATE*.01
+            mixing = .3
+            def part(before, size):
+                def report(share):
+                    if not stale():
+                        self.mix_share = (before+size*share)/(notes+mixing+voices)
+                return report
+            render_tracks(tracks, stale, part(0,notes))
             if stale():
                 return None
+            part(notes,0)(1)
             raw, guides, has_voices, music = vorhoeren.prepare(tracks)
             if has_voices:
                 self.results.put((early, (raw, music)))
-            result = self.mixer.render(tracks, stale, music)
-            if stale():
-                return None
-            mix, key = result
+            if guides or any(t.role=="Gesang" for t in tracks):
+                result = self.mixer.render(tracks, stale, music, part(notes+mixing,voices))
+                if stale():
+                    return None
+                mix, key = result
+            else:
+                mix, key = raw, self.mixer.instrumental(tracks)
             wet = vorhoeren.monitor(mix, guides, len(raw))
             return mix, key, wet, raw if has_voices else None, dict(self.mixer.analysis), guides, music
 
         def early(result):
-            if stale():
+            if stale() or self.tuned:
                 return
             raw, self.music_levels = result
             self.listen_mix, self.original = raw, None
@@ -626,6 +684,7 @@ class Studio(Arrangement):
             (self.mix, self.key, self.listen_mix, self.original, self.analysis,
              self.guides, self.music_levels) = result
             self.mix_rev = self.listen_rev = revision
+            self.tuned = True
             self.total.config(text="/  "+clock(len(self.listen_mix)))
             self.compare.right.config(text="Auto-Tune")
             if self.transport.mode == "play":
@@ -649,7 +708,13 @@ class Studio(Arrangement):
         """The next time this project is opened, its notes need not be rendered again."""
         tracks = self.tracks
         if klangspeicher.folder and self.path and tracks is self.saved and self.mix_rev == self.rev:
-            self.files.submit(store_tracks, tracks, lambda: self.busy or self.closed or self.tracks is not tracks)
+            song = None if self.master is not None else (self.listen_mix, self.original, self.music_levels)
+            def store():
+                store_tracks(tracks, lambda: self.busy or self.closed or self.tracks is not tracks)
+                if song:
+                    klangspeicher.store_song(tracks, *song)
+                    klangspeicher.tidy()
+            self.files.submit(store)
 
     def playback_buffers(self):
         self.transport.smooth_loop = any(t.instrument for t in self.tracks)
@@ -676,7 +741,7 @@ class Studio(Arrangement):
             action()
         else:
             self.pending = action
-            self.info("Spuren werden für die Wiedergabe gemischt …")
+            self.info("Startet, sobald der Song bereit ist.")
             self.render()
 
     def choose_dirty(self, action):
@@ -694,7 +759,8 @@ class Studio(Arrangement):
                 return
         action()
 
-    def reset_project(self, tracks, path, import_name=None):
+    def reset_project(self, tracks, path, import_name=None, song=None):
+        """song: its finished mix from the sound cache, if there is one."""
         self.undo_stack.clear()
         self.redo_stack.clear()
         chroma.cache_clear()
@@ -706,6 +772,7 @@ class Studio(Arrangement):
         self.saved = None if import_name else tracks
         self.view_start, self.view_span = 0, None
         self.compare.set(1)
+        self.ready_song = song
         self.install(tracks, 0 if tracks else -1, ((),None,0))
         self.info("Projekt geöffnet." if path else "")
 
@@ -736,9 +803,12 @@ class Studio(Arrangement):
                           if n else f"Audacity-Import · {len(tracks)} Spuren · Export mit den Spureinstellungen.")
                 if notes:
                     message(self.root,"Hinweise zum Audacity-Import","\n\n".join(notes))
-            self.task("Audacity-Spuren und Clips werden geladen …",lambda:load_audacity(path),imported)
+            self.task("Audacity-Projekt wird geladen",lambda progress:load_audacity(path),imported)
             return
-        self.task("Projekt wird geöffnet …", lambda: load_project(path), lambda tracks: self.reset_project(tracks, path))
+        def load(progress):
+            tracks = tuple(load_project(path, progress))
+            return tracks, klangspeicher.load_song(tracks)
+        self.task("Projekt wird geöffnet", load, lambda result: self.reset_project(result[0], path, song=result[1]))
 
     def save(self, as_new=False, after=None):
         if not self.editable():
@@ -761,7 +831,7 @@ class Studio(Arrangement):
             self.keep_sounds()
             if after:
                 after()
-        self.task("Originalspuren und Einstellungen werden gespeichert …", lambda: save_project(path, tracks), done)
+        self.task("Projekt wird gespeichert", lambda progress: save_project(path, tracks, progress), done)
 
     def import_audio(self, role):
         if not self.editable():
@@ -782,7 +852,14 @@ class Studio(Arrangement):
             selection=self.selected if role=="Melodievorlage" and self.selected>=0 and self.tracks[self.selected].role=="Gesang" else len(self.tracks)
             self.change(self.tracks + tuple(items), selection)
             self.info(f"{len(items)} Spur(en) hinzugefügt.")
-        self.task("Audiodateien werden eingelesen …", lambda: [from_file(p, role) for p in paths], done)
+        def load(progress):
+            items = []
+            for p in paths:
+                if items:
+                    progress(len(items)/len(paths))
+                items.append(from_file(p, role))
+            return items
+        self.task("Audiodateien werden eingelesen", load, done)
 
     def export_dialog(self, preview=False):
         if not self.editable():
@@ -940,7 +1017,7 @@ class Studio(Arrangement):
                 self.transport.begin(audio, start_frame, self.output_id, loop=self.loop, original=raw, paused=paused)
                 self.show_pause(self.pause_btn)
                 self.play_btn.config(image=self.art.icon("stop","dark"))
-                self.info(self.play_hint() if self.mix_rev == self.rev or paused
+                self.info(self.play_hint() if self.mix_rev == self.rev or self.tuned or paused
                           else "Original läuft · Auto-Tune wird vorbereitet …")
             except Exception as exc:
                 self.error(exc)
@@ -960,7 +1037,9 @@ class Studio(Arrangement):
             self.play(paused)
 
     def stop(self, reveal=True):
-        self.pending = None
+        if self.pending:
+            self.pending = None
+            self.info("")
         mode = self.transport.mode
         if not mode:
             return
@@ -1013,7 +1092,8 @@ class Studio(Arrangement):
         if self.tracks != self.saved:
             name += "  •"
         self.workspace()
-        self.root.title(name + " – Songstudio")
+        self.title_bar.title = name + " – Songstudio"
+        self.root.title(self.title_bar.title)
         self.undo_btn.config(state="normal" if self.undo_stack else "disabled")
         self.redo_btn.config(state="normal" if self.redo_stack else "disabled")
 
@@ -1041,9 +1121,6 @@ class Studio(Arrangement):
         self.note_start.place(x=cx,y=cy+137,anchor="center")
 
     def draw(self):
-        if self.resize_job is not None:
-            self.board.after_cancel(self.resize_job)
-            self.resize_job = None
         c=self.board
         self.note_start.place_forget()
         c.delete("all")
@@ -1732,6 +1809,8 @@ class Studio(Arrangement):
             if self.transport.finished.is_set():
                 self.stop()
         self.paint_meter()
+        self.show_progress()
+        self.title_bar.refresh()
 
     def paint_meter(self):
         mode=self.transport.mode

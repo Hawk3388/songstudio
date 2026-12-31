@@ -88,7 +88,7 @@ class NoteClipTests(unittest.TestCase):
         forget()
         with patch("instrumente.synthesize",side_effect=AssertionError("steht im Speicher")):
             again = Mixer().render(song())[0]
-        np.testing.assert_allclose(again,before,atol=1e-6)
+        np.testing.assert_allclose(again,before,atol=5e-5)  # stored with 16 bits
         # Another setting is another sound.
         self.assertIsNone(klangspeicher.load("Bass",tracks[1].asset.score,(56,40,22),(1,1)))
 
@@ -102,7 +102,7 @@ class NoteClipTests(unittest.TestCase):
         files[0].write_bytes(b"kaputt")
         files[1].write_bytes(files[1].read_bytes()[:300])
         forget()
-        np.testing.assert_allclose(Mixer().render(song())[0],before,atol=1e-6)
+        np.testing.assert_allclose(Mixer().render(song())[0],before,atol=5e-5)
 
     def test_the_store_keeps_its_limit(self):
         klangspeicher.enable(self.folder/"klang")
