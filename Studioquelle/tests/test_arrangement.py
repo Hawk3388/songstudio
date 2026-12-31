@@ -573,6 +573,76 @@ class ArrangementTests(unittest.TestCase):
             app.release(SimpleNamespace(x=x+dx,y=end,state=state))
         return app, beat, click
 
+    def right_click(self, row, frame, dy=50):
+        app = self.studio
+        with patch.object(app.spot_menu,"tk_popup") as popup:
+            app.context_menu(SimpleNamespace(x_root=round(app.board.winfo_rootx()+app.x_at(frame)),
+                y_root=round(app.board.winfo_rooty()+app.row_tops[row]+dy-app.board.canvasy(0))))
+        popup.assert_called_once()
+        app.spot_state()
+        return lambda title: app.spot_menu.entrycget(title,"state") != "disabled"
+
+    def test_the_right_click_cuts_where_it_was_made(self):
+        app, beat, click = self.notes_app()
+        before, app.clipboard = app.tracks, None
+        enabled = self.right_click(0,3*beat)
+        # The playhead is there, nothing is marked and no piano roll opens.
+        self.assertEqual((app.cursor,app.region,app.selected,app.roll),(3*beat,None,0,None))
+        self.assertTrue(enabled("Hier teilen") and enabled("Löschen"))
+        self.assertFalse(enabled("Hier einfügen"))
+        app.spot_menu.invoke("Hier teilen")
+        end = before[0].clips[0].end
+        self.assertEqual([(c.offset,c.end) for c in app.tracks[0].clips],[(0,3*beat),(3*beat,end)])
+        self.assertEqual(app.tracks[0].notes,before[0].notes)
+        self.assertEqual(app.tracks[1:],before[1:])
+        self.assertEqual(app.cursor,3*beat)
+        # At the cut itself there is nothing left to cut on this track.
+        self.assertFalse(self.right_click(0,3*beat)("Hier teilen"))
+        self.assertIn("Blockgrenze",app.spot_menu.entrycget(0,"label"))
+        app.undo()
+        self.assertEqual(app.tracks,before)
+        # On an empty place of a track only the others can be cut.
+        enabled = self.right_click(1,3*beat)
+        self.assertFalse(enabled("Hier teilen") or enabled("Löschen"))
+        app.spot_menu.invoke("Alle Spuren hier teilen")
+        self.assertEqual([len(t.clips) for t in app.tracks[:2]],[2,0])
+        self.assertTrue(all(new is old for new,old in zip(app.tracks,before) if not any(
+            c.offset < 3*beat < c.end for c in old.clips)))
+
+    def test_the_right_click_still_edits_the_block_and_the_selection(self):
+        app, beat, click = self.notes_app()
+        before = app.tracks
+        self.right_click(2,12.5*beat)
+        app.spot_menu.invoke("Löschen")
+        self.assertEqual([n.start for n in app.tracks[2].notes],[0])
+        app.undo()
+        # Inside a selection it stays, and the place is still the clicked one.
+        app.choose(((0,2*beat,6*beat),))
+        self.right_click(0,4*beat)
+        self.assertEqual(app.region,(2*beat,6*beat))
+        self.assertTrue(app.board.find_withtag("snap"))
+        app.spot_menu.invoke("Kopieren")
+        self.right_click(0,4*beat)
+        app.spot_menu.invoke("Hier teilen")
+        self.assertIn(4*beat,[c.offset for c in app.tracks[0].clips])
+        app.undo()
+        self.assertEqual(app.tracks,before)
+        self.right_click(1,4*beat)
+        app.spot_menu.invoke("Hier einfügen")
+        self.assertEqual([n.start for n in app.tracks[1].notes],[at*beat for at in (4,5,6,7)])
+
+    def test_everything_behind_a_place_moves_together(self):
+        app, beat, click = self.notes_app()
+        front = [[n.start for n in t.notes if n.start < 4*beat] for t in app.tracks]
+        back = [[n.start for n in t.notes if n.start >= 4*beat] for t in app.tracks]
+        self.right_click(1,4*beat)
+        app.spot_menu.invoke("Alles ab hier markieren")
+        self.assertEqual((app.region,app.rows),((4*beat,app.project_end),tuple(range(4))))
+        width = app.x_at(8*beat)-app.x_at(4*beat)
+        click(app.x_at(5*beat),0,dy=9,dx=width)
+        self.assertEqual([[n.start for n in t.notes] for t in app.tracks],
+                         [a+[at+4*beat for at in b] for a,b in zip(front,back)])
+
     def test_a_marked_part_is_pasted_on_another_note_track(self):
         app, beat, click = self.notes_app()
         def mark():

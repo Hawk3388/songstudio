@@ -46,8 +46,9 @@ class Arrangement:
         # While clips are dragged: the edges they lock to. The whole view keeps its scale.
         self.edges = self.edge = self.edge_job = None
         self.whole = False
-        # Where the context menu was opened. Its paste goes there.
+        # Where the context menu was opened: (row, place in the beat) and the frame under the mouse.
         self.spot = None
+        self.spot_mouse = 0
         self.drag = None
         self.clip_edges = ()
         self.row_tops = (RULER,)
@@ -90,6 +91,72 @@ class Arrangement:
             self.edit_menu.entryconfigure(title,state="normal" if enabled else "disabled")
         self.edit_menu.entryconfigure("Auswahl vergrößern",state="normal" if self.region else "disabled")
 
+    def spot_commands(self, menu):
+        """The right click in a track: first what concerns this place, then the clip or the selection."""
+        menu.add_heading("Stelle")
+        menu.add_command(label="Hier teilen",command=self.split_here)
+        menu.add_command(label="Alle Spuren hier teilen",command=lambda:self.split_here(True))
+        menu.add_command(label="Alles ab hier markieren",command=self.mark_from_here)
+        menu.add_command(label="Hier einfügen",accelerator="Strg+V",command=lambda:self.edit_here("paste"))
+        menu.add_heading("Block")
+        for title, hotkey, action in (("Ausschneiden","Strg+X","cut"),("Kopieren","Strg+C","copy"),
+                                      ("Auf neue Spur duplizieren","Strg+D","duplicate"),
+                                      ("Löschen","Entf","delete"),("Löschen und Lücke schließen","Strg+Alt+K","close")):
+            menu.add_command(label=title,accelerator=hotkey,command=lambda a=action:self.edit_here(a))
+
+    def spot_state(self):
+        i, frame = self.spot
+        marked, block = bool(self.region), self.clip_at(i,self.spot_mouse)[1]
+        menu = self.spot_menu
+        edge = any(frame in (c.offset,c.end) for c in self.tracks[i].clips)
+        menu.entryconfigure(0,label="Stelle "+timestamp(frame)+(" · Blockgrenze" if edge else ""))
+        menu.entryconfigure(5,label="Auswahl" if marked else "Block")
+        for title, enabled in (("Hier teilen",self.sounds_over(i,frame)),
+                               ("Alle Spuren hier teilen",any(self.sounds_over(r,frame) for r in range(len(self.tracks)))),
+                               ("Alles ab hier markieren",frame < self.project_end),
+                               ("Hier einfügen",self.clipboard),
+                               *((title,marked or block) for title in (
+                                   "Ausschneiden","Kopieren","Auf neue Spur duplizieren","Löschen","Löschen und Lücke schließen"))):
+            menu.entryconfigure(title,state="normal" if enabled else "disabled")
+
+    def sounds_over(self, row, frame):
+        return any(c.offset < frame < c.end for c in self.tracks[row].clips)
+
+    def split_here(self, everywhere=False):
+        """Cut the clicked track, or all of them, at the place of the right click."""
+        if not self.editable() or not self.spot:
+            return
+        (row, frame), self.spot = self.spot, None
+        rows = [i for i in (range(len(self.tracks)) if everywhere else (row,)) if self.sounds_over(i,frame)]
+        tracks = list(self.tracks)
+        for i in rows:
+            tracks[i] = schnitt.split(tracks[i],(frame,))
+        self.change(tracks,row,location=((row,),None,frame))
+        self.info(f"Bei {timestamp(frame)} geteilt"+(f" · {len(rows)} Spur{'en' if len(rows) != 1 else ''}" if everywhere else "")
+                  +" · Strg+Z macht den Schritt rückgängig.")
+
+    def mark_from_here(self):
+        """Everything behind the place of the right click, on all tracks."""
+        if not self.editable() or not self.spot:
+            return
+        frame, self.spot = self.spot[1], None
+        self.choose(tuple((row,frame,self.project_end) for row in range(len(self.tracks))))
+        self.draw()
+        self.curve_soon()
+        self.info("Alles ab hier markiert · Ziehe einen der Blöcke oben am Namen, dann wandert alles zusammen.")
+
+    def edit_here(self, action):
+        """Without a selection the clip under the right click is meant. Pasting goes to the place itself."""
+        if action == "paste":
+            self.rows, self.region, self.cursor, self.picked, self.named = (self.spot[0],),None,self.spot[1],None,None
+        elif not self.region:
+            _,clip = self.clip_at(self.spot[0],self.spot_mouse)
+            if clip is None:
+                return
+            self.choose(((self.spot[0],clip.offset,clip.end),))
+            self.draw()
+        self.range_edit(action)
+
     def context_menu(self, event):
         if not self.editable():
             return
@@ -104,17 +171,22 @@ class Arrangement:
             self.selected, self.rows, self.region, self.named = i,(i,),None,i
             self.inspector()
             self.draw()
-        elif self.contains(i,self.frame_at(x)):
-            self.spot = i,self.selection_frame(x,i)
         else:
-            self.selected, self.rows, self.named, self.picked = i,(i,),None,None
-            self.cursor, self.region = self.selection_frame(x,i),None
-            self.spot = i,self.cursor
-            _,clip = self.clip_at(i,self.frame_at(x))
-            if clip:
-                self.mark_clip(i,clip.offset,clip.end)
-            self.inspector()
-            self.draw()
+            menu = self.spot_menu
+            self.spot_mouse = self.frame_at(x)
+            self.spot = i,self.selection_frame(x,i)
+            _,clip = self.clip_at(i,self.spot_mouse)
+            only = clip is not None and self.selection() == ((i,clip.offset,clip.end),)
+            if only or not self.contains(i,self.spot_mouse):
+                # The playhead goes to the place, so that one sees where a cut will be.
+                self.selected, self.rows, self.named, self.picked = i,(i,),None,None
+                self.cursor, self.region = self.spot[1],None
+                self.inspector()
+                self.draw()
+            # With a selection or while playing the playhead is elsewhere. This line always shows the place.
+            self.clear_snap()
+            pos = self.x_at(self.spot[1])
+            self.board.create_line(pos,RULER-5,pos,self.row_tops[-1],fill=ACCENT,width=2,tags="snap")
         menu.tk_popup(event.x_root,event.y_root)
 
     def selected_rows(self):

@@ -200,16 +200,29 @@ def move(tracks, parts, at, down, copy=False):
     return tracks, tuple((filled[n], at+lo, at+hi) for n, lo, hi in clipboard.places())
 
 
+OVERLAP = 441  # 10 ms: rounded or slightly held notes do not count as sounding on
+
+
 def split(track, positions):
+    if track.instrument:
+        # What reaches a few samples over a cut would become a note of its own.
+        def tidy(n):
+            for at in positions:
+                if n.start < at < n.end and n.end-n.start > 2*OVERLAP:
+                    if n.end-at <= OVERLAP:
+                        n = replace(n, end=at)
+                    elif at-n.start <= OVERLAP:
+                        n = replace(n, start=at)
+            return n
+        notes = tuple(sorted(map(tidy, track.notes)))
+        if notes != track.notes:
+            track = track.with_notes(notes)
     clips = []
     for clip in track.clips:
         cuts = sorted({p for p in positions if clip.offset < p < clip.end})
         for lo, hi in zip([clip.offset]+cuts, cuts+[clip.end]):
             clips.extend(section((clip,), lo, hi))
     return track.with_clips(clips)
-
-
-OVERLAP = 441  # 10 ms: rounded or slightly held notes do not count as sounding on
 
 
 def places(track, spans):
@@ -248,12 +261,7 @@ def places(track, spans):
 
 def shade(track, spots, curve):
     """Give the places from places() a volume curve. The rest of their clips becomes clips of its own."""
-    edges = {edge for lo, hi, _ in spots for edge in (lo, hi)}
-    if track.instrument:
-        # What reaches a few samples over an edge would become a note of its own.
-        track = track.with_notes(replace(n, end=min((e for e in edges if n.start < e < n.end <= e+OVERLAP), default=n.end))
-                                 for n in track.notes)
-    track = split(track, edges)
+    track = split(track, {edge for lo, hi, _ in spots for edge in (lo, hi)})
     return track.with_clips(replace(clip, curve=curve) if any(lo <= clip.offset < hi for lo, hi, _ in spots) else clip
                             for clip in track.clips)
 

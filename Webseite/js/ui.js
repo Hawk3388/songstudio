@@ -59,7 +59,7 @@
       this.rows = [];
       for (const item of this.items) {
         if (item.type === "separator") { menu.appendChild(el("div", "sep")); continue; }
-        if (item.type === "heading") { menu.appendChild(el("div", "heading", item.label)); continue; }
+        if (item.type === "heading") { menu.appendChild(el("div", "heading", typeof item.label === "function" ? item.label() : item.label)); continue; }
         const row = el("button", "item");
         row.type = "button";
         const disabled = typeof item.disabled === "function" ? item.disabled() : Boolean(item.disabled);

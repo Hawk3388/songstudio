@@ -233,6 +233,8 @@ class Studio(Arrangement):
         self.edit_btn.pack(side="left")
         self.edit_menu=Dropdown(self.edit_btn,self.menu_state)
         self.edit_commands(self.edit_menu)
+        self.spot_menu=Dropdown(self.root,self.spot_state)
+        self.spot_commands(self.spot_menu)
         button(bar,"  Exportieren",self.export_dialog,ACCENT,BG,icon("export","dark")).pack(side="right",padx=(10,0))
         self.lead_rule=rule(bar,True)
         self.lead_rule.pack(side="left",fill="y",padx=10,pady=5)

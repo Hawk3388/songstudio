@@ -8,7 +8,7 @@ Songstudio im Browser, ohne Installation. Die Oberfläche entspricht der Desktop
 
 - Audiodateien laden: WAV, MP3, FLAC, OGG und alles, was der Browser abspielen kann. Du kannst Dateien auch einfach ins Fenster ziehen.
 - Mikrofon oder Keyboard aufnehmen. **Aufnehmen** legt eine neue Spur an und zeigt die Aufnahme live.
-- Schneiden wie in der Desktop-App: Bereich markieren, Strg+C, an die Zielstelle klicken, Strg+V. Dazu Ausschneiden, Teilen (Strg+I), Duplizieren (Strg+D), Löschen mit und ohne Lücke, mehrere Clips mit Strg+Klick markieren und zusammen verschieben, auch an anderen vorbei, Rückgängig. Die Wiedergabe läuft beim Bearbeiten weiter.
+- Schneiden wie in der Desktop-App: Bereich markieren, Strg+C, an die Zielstelle klicken, Strg+V. Dazu Ausschneiden, Teilen (Rechtsklick auf die Stelle oder Strg+I), alles ab einer Stelle markieren und verschieben, Duplizieren (Strg+D), Löschen mit und ohne Lücke, mehrere Clips mit Strg+Klick markieren und zusammen verschieben, auch an anderen vorbei, Rückgängig. Die Wiedergabe läuft beim Bearbeiten weiter.
 - Bass-, Melodie- und Drumspuren in der Piano-Roll mit allen Klängen der Desktop-App. Über **Eigener Klang …** wird ein kurzer Sound zum Instrument, das du auf allen Tasten spielst. Der Grundton wird erkannt und lässt sich einstellen. In der Übersicht liegen die Noten in Notenclips, die du wie Audioclips markierst, verschiebst, kopierst und teilst.
 - Lautstärkekurve für jede Spur: einmal über den ganzen Block, bei Aufnahmen und Noten, oder in der Piano-Roll über einzelne Noten.
 - Lautstärke, Stumm, Solo, Pause (P), Loop und Zoom.

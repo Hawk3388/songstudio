@@ -39,6 +39,17 @@ class SchnittTests(unittest.TestCase):
         for old,new in zip(before,after):
             np.testing.assert_array_equal(Mixer().render([old])[0], Mixer().render([new])[0])
 
+    def test_a_cut_never_leaves_tiny_notes(self):
+        from instrumente import Note
+        lane = Track.instrument_track("Bass","Bass").with_notes(
+            [Note(0,22050+200,40),Note(22050+200,44100,43),Note(44100-300,66150,45)])
+        ends = [(c.offset,c.end) for c in lane.clips]
+        cut = schnitt.split(lane,(22050,44100))
+        self.assertEqual([(n.start,n.end) for n in cut.notes],[(0,22050),(22250,44100),(44100,66150)])
+        self.assertEqual([(c.offset,c.end) for c in cut.clips],[(0,22050),(22050,44100),(44100,ends[-1][1])])
+        # A note that really sounds across the place is cut there.
+        self.assertEqual([(n.start,n.end) for n in schnitt.split(lane,(11025,)).notes][:2],[(0,11025),(11025,22250)])
+
     def test_gap_and_split(self):
         divided = schnitt.split(self.take,(7,10))
         self.assertEqual([(c.offset,c.end) for c in divided.clips],[(4,7),(7,10),(10,18)])

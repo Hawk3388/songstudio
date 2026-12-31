@@ -286,6 +286,15 @@ test("copied notes follow a new tempo, copies keep mute and get their own name",
   assert.deepStrictEqual([one.name, two.name, one.mute], ["A (Kopie)", "A (Kopie 2)", true]);
 });
 
+test("a cut never leaves tiny notes", () => {
+  const lane = M.withContent(M.makeTrack({ name: "A", instrument: "Bass", bpm: 120 }), [],
+    [[0, 22250, 40, 96], [22250, 44100, 43, 96], [43800, 66150, 45, 96]]);
+  const end = M.clipEnd(lane.clips[0]), cut = M.split(lane, [22050, 44100]);
+  assert.deepStrictEqual(cut.notes.map(n => n.slice(0, 2)), [[0, 22050], [22250, 44100], [44100, 66150]]);
+  assert.deepStrictEqual(cut.clips.map(c => [c.offset, M.clipEnd(c)]), [[0, 22050], [22050, 44100], [44100, end]]);
+  assert.deepStrictEqual(M.split(lane, [11025]).notes.map(n => n.slice(0, 2)).slice(0, 2), [[0, 11025], [11025, 22250]]);
+});
+
 test("notes move and copy between tracks without shifting the rest", () => {
   const note = (at, pitch) => [at, at + 50, pitch, 96];
   const lane = (name, ...notes) => M.withContent(M.makeTrack({ name, instrument: "Bass" }), [], notes);

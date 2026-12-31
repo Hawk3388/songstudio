@@ -452,6 +452,11 @@
           c.beginPath(); c.moveTo(start - 6, RULER - 12); c.lineTo(start + 7, RULER - 12); c.lineTo(start + .5, RULER - 2); c.closePath(); c.fill();
         }
       }
+      if (app.spot && app.menus.spot.node) {
+        // With a selection or while playing the playhead is elsewhere. This line always shows the place.
+        const at = this.x(app.spot[1]);
+        if (at >= LEFT) for (const dx of [0, 1]) this.line(at + dx, RULER - 5, at + dx, height, C.ACCENT);
+      }
       const frame = app.playhead();
       const x = this.x(frame);
       if (x < LEFT || x > this.width()) return;
@@ -805,17 +810,18 @@
         app.menus.lane.popup(e.clientX, e.clientY);
         return;
       }
-      const at = this.snapAt(frame, hit.row);
-      if (!app.contains(hit.row, frame)) {
-        app.selected = hit.row; app.rows = [hit.row];
+      const at = this.snapAt(frame, hit.row), clip = app.clipUnder(hit.row, frame);
+      const only = clip && String(app.selection()) === String([[hit.row, clip.offset, M.clipEnd(clip)]]);
+      if (!app.contains(hit.row, frame) || only) {
+        // The playhead goes to the place, so that one sees where a cut will be.
+        app.selected = hit.row; app.rows = [hit.row]; app.picked = app.named = null;
         app.setCursor(at);
-        const clip = app.tracks[hit.row].clips.find(c => c.offset <= frame && frame < M.clipEnd(c));
-        if (clip) app.choose([[hit.row, clip.offset, M.clipEnd(clip)]]);
         app.inspector();
         this.draw();
       }
-      app.spot = [hit.row, at];
-      app.menus.edit.popup(e.clientX, e.clientY);
+      app.spot = [hit.row, at, frame];
+      app.menus.spot.popup(e.clientX, e.clientY);
+      this.draw();
     }
 
     wheel(e) {

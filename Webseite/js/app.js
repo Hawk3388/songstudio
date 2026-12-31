@@ -662,7 +662,21 @@
       notes.add({ label: "Melodie", icon: "keys", command: () => this.addNoteTrack("Melodie") });
       notes.add({ label: "Drums", icon: "keys", command: () => this.addNoteTrack("Drums") });
       notes.add({ label: "Eigener Klang …", icon: "keys", command: () => this.loadSample(null) });
-      this.menus = { file, edit, track, lane, notes };
+      // The right click in a track: first what concerns this place, then the clip or the selection.
+      const spot = new U.Dropdown(), block = () => !this.region && !this.clipUnder(this.spot[0], this.spot[2]);
+      const inside = t => t.clips.some(c => c.offset < this.spot[1] && this.spot[1] < M.clipEnd(c));
+      const edge = () => this.tracks[this.spot[0]].clips.some(c => c.offset === this.spot[1] || M.clipEnd(c) === this.spot[1]);
+      spot.heading(() => "Stelle " + B.stamp(this.spot[1]) + (edge() ? " · Blockgrenze" : ""))
+        .add({ label: "Hier teilen", disabled: () => !inside(this.tracks[this.spot[0]]), command: () => this.splitHere() })
+        .add({ label: "Alle Spuren hier teilen", disabled: () => !this.tracks.some(inside), command: () => this.splitHere(true) })
+        .add({ label: "Alles ab hier markieren", disabled: () => this.spot[1] >= this.duration(), command: () => this.markFromHere() })
+        .add({ label: "Hier einfügen", accel: "Strg+V", disabled: () => !this.clipboard, command: () => this.editHere("paste") })
+        .heading(() => (this.region ? "Auswahl" : "Block"));
+      for (const [label, accel, action] of [["Ausschneiden", "Strg+X", "cut"], ["Kopieren", "Strg+C", "copy"], ["Auf neue Spur duplizieren", "Strg+D", "duplicate"],
+        ["Löschen", "Entf", "delete"], ["Löschen und Lücke schließen", "Strg+Alt+K", "close"]]) {
+        spot.add({ label, accel, disabled: block, command: () => this.editHere(action) });
+      }
+      this.menus = { file, edit, track, lane, notes, spot };
     }
 
     bindToolbar() {
@@ -929,6 +943,46 @@
       const { start, lanes } = this.clipboard;
       if (M.edges(this.tracks).includes(frame) || !lanes.every(t => t.instrument)) return frame;
       return start + this.onBeat(frame - start, start, lanes[0].bpm);
+    }
+
+    clipUnder(row, frame) { return this.tracks[row].clips.find(c => c.offset <= frame && frame < M.clipEnd(c)); }
+
+    /** Cut the clicked track, or all of them, at the place of the right click. */
+    splitHere(everywhere = false) {
+      if (!this.editable() || !this.spot) return;
+      const [row, frame] = this.spot, inside = t => t.clips.some(c => c.offset < frame && frame < M.clipEnd(c));
+      this.spot = null;
+      const tracks = this.tracks.map((t, i) => ((everywhere || i === row) && inside(t) ? M.split(t, [frame]) : t));
+      const cut = tracks.filter((t, i) => t !== this.tracks[i]).length;
+      if (!cut) return;
+      this.change(tracks, row, { rows: [row], region: null, cursor: frame,
+        status: `Bei ${B.stamp(frame)} geteilt${everywhere ? ` · ${cut} Spur${cut === 1 ? "" : "en"}` : ""} · Strg+Z macht den Schritt rückgängig.` });
+    }
+
+    /** Everything behind the place of the right click, on all tracks. */
+    markFromHere() {
+      if (!this.editable() || !this.spot) return;
+      const frame = this.spot[1], end = this.duration();
+      this.spot = null;
+      this.choose(this.tracks.map((_, row) => [row, frame, end]));
+      this.board.draw();
+      this.info("Alles ab hier markiert · Ziehe einen der Blöcke oben am Namen, dann wandert alles zusammen.");
+    }
+
+    /** Without a selection the clip under the right click is meant. Pasting goes to the place itself. */
+    editHere(action) {
+      const [row, at, frame] = this.spot;
+      if (action === "paste") {
+        this.setCursor(at);
+        this.rows = [row]; this.picked = this.named = null;
+        this.spot = [row, at, frame];
+      } else if (!this.region) {
+        const clip = this.clipUnder(row, frame);
+        if (!clip) return;
+        this.choose([[row, clip.offset, M.clipEnd(clip)]]);
+        this.board.draw();
+      }
+      this.rangeEdit(action);
     }
 
     rangeEdit(action) {

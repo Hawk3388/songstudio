@@ -386,7 +386,15 @@
     return put(base, clipboard, room(base, clipboard, at, targets), targets);
   }
 
+  const OVERLAP = 441;  // 10 ms: rounded or slightly held notes do not count as sounding on
+
   function split(track, positions) {
+    if (track.instrument) {
+      // What reaches a few samples over a cut would become a note of its own.
+      const tidy = n => positions.reduce(([a, b, ...rest], at) => (a < at && at < b && b - a > 2 * OVERLAP ?
+        b - at <= OVERLAP ? [a, at, ...rest] : at - a <= OVERLAP ? [at, b, ...rest] : [a, b, ...rest] : [a, b, ...rest]), n);
+      track = withContent(track, track.clips, track.notes.map(tidy));
+    }
     const clips = [];
     for (const c of track.clips) {
       const cuts = Array.from(new Set(positions.filter(p => c.offset < p && p < clipEnd(c)))).sort((a, b) => a - b);
@@ -401,8 +409,6 @@
     }
     return withContent(track, clips, notes);
   }
-
-  const OVERLAP = 441;  // 10 ms: rounded or slightly held notes do not count as sounding on
 
   /**
    * Where a volume curve for the marked spans runs: [start, end, curve] in the clips they touch.
@@ -438,15 +444,7 @@
 
   /** Give the places from places() a volume curve. The rest of their clips becomes clips of its own. */
   function shade(track, spots, curve) {
-    const edges = spots.flatMap(([lo, hi]) => [lo, hi]);
-    if (track.instrument) {
-      // What reaches a few samples over an edge would become a note of its own.
-      track = withContent(track, track.clips, track.notes.map(n => {
-        const over = edges.filter(e => n[0] < e && e < n[1] && n[1] <= e + OVERLAP);
-        return over.length ? [n[0], Math.min(...over), ...n.slice(2)] : n;
-      }));
-    }
-    const cut = split(track, edges);
+    const cut = split(track, spots.flatMap(([lo, hi]) => [lo, hi]));
     return Object.assign({}, cut, { clips: cut.clips.map(c => (spots.some(([lo, hi]) => lo <= c.offset && c.offset < hi) ? clipCurve(c, curve) : c)) });
   }
 
